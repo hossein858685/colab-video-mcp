@@ -37,7 +37,7 @@ Most short-form viewers begin **sound-off**. Clean, high-contrast captions insid
 
 ## 4. Validate Before Burning (`check_captions.py`)
 
-Run the bundled stdlib validator to catch CPS spikes, overlaps, 1-frame flashes, BOMs, safe-zone margin violations, and unisolated mixed RTL/LTR strings:
+Run the bundled stdlib validator to catch CPS spikes, overlaps, 1-frame flashes, BOMs, 9:16 safe-zone margin violations (`MarginV`, `MarginR`, `MarginL`), and unisolated/unbalanced mixed RTL/LTR strings (Persian ZWNJ, bidi marks, and diacritics are excluded from visible character counts):
 
 ```bash
 python3 .agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py captions.ass --fps 30

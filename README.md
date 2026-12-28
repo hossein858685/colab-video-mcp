@@ -10,13 +10,13 @@
 
 ### قابلیت‌های کلیدی نسخه بهینه‌شده
 - **پشتیبانی از دو پروفایل مدل** از طریق فرم سلول ۱ نوت‌بوک یا متغیر `MODEL_PROFILE`:
-  - `wan21_1.3b` *(پیش‌فرض)* — سریع‌ترین و ایمن‌ترین گزینه T2V روی T4 رایگان
-  - `wan22_ti2v_5b_gguf` — مدل ترکیبی **Text-to-Video + Image-to-Video** (`Q4_K_M` با حجم **3.43 GB** یا `Q6_K` با حجم 4.21 GB)
+  - `wan21_1.3b` *(پیش‌فرض)* — سریع‌ترین و ایمن‌ترین گزینه T2V روی T4 رایگان (`16 fps`، حداکثر `81` فریم)
+  - `wan22_ti2v_5b_gguf` — مدل ترکیبی **Text-to-Video + Image-to-Video** (`Q4_K_M` با حجم **3.43 GB** یا `Q6_K` با حجم 4.21 GB، نرخ بومی **`24 fps`**، حداکثر `121` فریم)
   - `both` — نصب همزمان هر دو پروفایل
 - **بهینه‌سازی حافظه رم ۱۲ گیگ کولب و GPU T4 (Turing `sm_75`):** استفاده پیش‌فرض از `umt5-xxl-encoder-Q5_K_M.gguf` به‌جای FP8 (۶.۷۴ GB)، تنظیم `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` و `--vram-headroom` (سازگار با DynamicVRAM جدید ComfyUI).
-- **بدون Deadlock و با Health Check واقعی:** لاگ‌های ComfyUI و `cloudflared` مستقیم در `/content/comfyui.log` و `/content/cloudflared.log` نوشته می‌شوند و اسکریپت به‌جای `sleep` ثابت، `/system_stats` را بررسی می‌کند.
-- **کش اختیاری در Google Drive (`CACHE_MODELS_DRIVE=True`):** فایل‌های مدل یک‌بار از درایو به SSD محلی `/content` کپی می‌شوند تا سرعت رندر افت نکند.
-- **نصب خودکار `ffmpeg` و فونت فارسی `Vazirmatn v33.003`** برای زیرنویس‌های RTL.
+- **بدون Deadlock، پایداری تانل و کپی اتمیک:** لاگ‌های ComfyUI و `cloudflared` مستقیم در `/content/comfyui.log` و `/content/cloudflared.log` نوشته می‌شوند، اسکریپت `/system_stats` را بررسی می‌کند و در صورت قطع لحظه‌ای تانل بدون بستن ComfyUI آن را دوباره بالا می‌آورد.
+- **کش اختیاری در Google Drive (`CACHE_MODELS_DRIVE=True`):** فایل‌های مدل به‌صورت **اتمیک** از درایو به SSD محلی `/content` کپی می‌شوند تا فایل نیمه‌کاره یا افت سرعت ایجاد نشود.
+- **نصب تأییدشده `ffmpeg` و فونت فارسی `Vazirmatn v33.003`** برای زیرنویس‌های RTL.
 
 ## تنظیمات MCP برای اتصال به ایجنت
 
@@ -67,19 +67,19 @@
 | :---: | :--- | :--- |
 | ۱ | [`short-form-hook-director`](.agents/skills/short-form-hook-director/SKILL.md) | طراحی قلاب ۳ ثانیه اول با ۱۰ محرک روانشناختی، قاعده Stop-Scroll + Retention و کتابخانه ۳۰ فرمول EN/FA در [`references/hook-formulas.md`](.agents/skills/short-form-hook-director/references/hook-formulas.md) |
 | ۲ | [`reference-style-analyzer`](.agents/skills/reference-style-analyzer/SKILL.md) | آنالیز ویدیو و تصاویر رفرنس و استخراج `style_bible.md` (پالت رنگ، نور، لنز، ریتم تدوین و حرکت دوربین) |
-| ۳ | [`audio-to-shotlist`](.agents/skills/audio-to-shotlist/SKILL.md) | آنالیز صدا (`--mode auto\|silence\|music` و `--highpass 80`)، محاسبه مدت شات و فریم‌های مجاز Wan (`4n + 1`) + اسکریپت `analyze_audio.py` |
+| ۳ | [`audio-to-shotlist`](.agents/skills/audio-to-shotlist/SKILL.md) | آنالیز صدا (`--mode auto\|silence\|music`، `--highpass 80`، `--fps 16\|24`)، محاسبه مدت شات و فریم‌های مجاز Wan (`4n + 1`) + اسکریپت `analyze_audio.py` |
 | ۴ | [`first-frame-and-i2v-prompts`](.agents/skills/first-frame-and-i2v-prompts/SKILL.md) | پرامپت فریم اول (Stage A)، مسیر حرکت کوتاه ۲۰–۵۰ کلمه‌ای I2V با قفل جهت (Stage B) و نسخه T2V (Stage C) |
-| ۵ | [`colab-video-operator`](.agents/skills/colab-video-operator/SKILL.md) | اجرای امن روی Colab T4 (`sm_75`)، DynamicVRAM، بازیابی صف (`/interrupt`/`/free`)، خطاهای ساختاریافته و امنیت تانل/MCP |
+| ۵ | [`colab-video-operator`](.agents/skills/colab-video-operator/SKILL.md) | اجرای امن روی Colab T4 (`sm_75`)، DynamicVRAM، بازیابی صف (`/interrupt`/`/free`)، چک `/system_stats` و امنیت تانل/MCP |
 | ۶ | [`video-continuity-and-assembly`](.agents/skills/video-continuity-and-assembly/SKILL.md) | معماری Scene/Segment، منع `extracted` برای صحنه‌های کاراکتر، Contact Sheet و چک‌لیست QA |
 | ۷ | [`sound-design-and-sfx`](.agents/skills/sound-design-and-sfx/SKILL.md) | ساخت افکت بدون کپی‌رایت با `make_sfx.py`، تراز اوج (`peak_offset_ms`)، کالیبراسیون صدا و J/L-cut |
-| ۸ | [`captions-and-rtl-subtitles`](.agents/skills/captions-and-rtl-subtitles/SKILL.md) | استاندارد خوانایی موبایل (`≤17 cps`)، اعتبارسنج `check_captions.py`، فارسی RTL و fallback بدون `libass` |
-| ۹ | [`final-render-mastering`](.agents/skills/final-render-mastering/SKILL.md) | نرمال‌سازی، Two-Pass `loudnorm` (`-14 LUFS`) و گیت QA خودکار + Contact Sheet ۴×۳ با `qa_video.py` |
-| ۱۰ | [`telegram-video-delivery`](.agents/skills/telegram-video-delivery/SKILL.md) | ارسال خروجی نهایی از طریق ربات تلگرام (تا ۵۰ MB روی `api.telegram.org` و تا **۲ گیگابایت** با Local Bot API Server؛ توکن مخفی از طریق stdin) |
+| ۸ | [`captions-and-rtl-subtitles`](.agents/skills/captions-and-rtl-subtitles/SKILL.md) | استاندارد خوانایی موبایل (`≤17 cps`)، اعتبارسنج `check_captions.py` (آگاه به نیم‌فاصله/اعراب و `MarginL/R/V`) و fallback بدون `libass` |
+| ۹ | [`final-render-mastering`](.agents/skills/final-render-mastering/SKILL.md) | نرمال‌سازی، Two-Pass `loudnorm` (`-14 LUFS`)، تگ رنگ BT.709 و گیت QA خودکار + Contact Sheet ۴×۳ با `qa_video.py` |
+| ۱۰ | [`telegram-video-delivery`](.agents/skills/telegram-video-delivery/SKILL.md) | ارسال خروجی نهایی از طریق ربات تلگرام (تا ۵۰ MB روی `api.telegram.org` و تا **۲ گیگابایت** با Local Bot API Server؛ توکن از stdin و متن با `--form-string`) |
 
 ### ۵ اسکریپت آماده (بدون نیاز به پکیج اضافه و بدون API Key)
 ```bash
-# ۱) تبدیل صدا به شات‌لیست Wan (4n+1)
-python3 .agents/skills/audio-to-shotlist/scripts/analyze_audio.py audio.mp3 --mode auto --aspect 9:16 --output shotlist.json
+# ۱) تبدیل صدا به شات‌لیست Wan (4n+1) — برای Wan 2.2 TI2V-5B از --fps 24 استفاده کنید
+python3 .agents/skills/audio-to-shotlist/scripts/analyze_audio.py audio.mp3 --mode auto --fps 16 --aspect 9:16 --output shotlist.json
 
 # ۲) ساخت افکت‌های صوتی بدون کپی‌رایت + sfx-manifest.json (peak_offset_ms)
 python3 .agents/skills/sound-design-and-sfx/scripts/make_sfx.py all --out-dir sfx
@@ -87,8 +87,8 @@ python3 .agents/skills/sound-design-and-sfx/scripts/make_sfx.py all --out-dir sf
 # ۳) بررسی خوانایی و RTL زیرنویس قبل از سوزاندن
 python3 .agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py captions.ass --fps 30
 
-# ۴) گیت QA نهایی (فریم سیاه/منجمد/سکوت، LUFS/dBTP و Contact Sheet 4x3)
-python3 .agents/skills/final-render-mastering/scripts/qa_video.py final/master_1080p.mp4 --contact-sheet final/qa_grid.jpg
+# ۴) گیت QA نهایی (فریم سیاه/منجمد/سکوت، مدت زمان، LUFS/dBTP و Contact Sheet 4x3)
+python3 .agents/skills/final-render-mastering/scripts/qa_video.py final/master_1080p.mp4 --expected-duration 18.4 --contact-sheet final/qa_grid.jpg
 
 # ۵) ارسال امن ویدیوی نهایی با ربات تلگرام
 python3 .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py final/master_1080p.mp4 --auto-thumb

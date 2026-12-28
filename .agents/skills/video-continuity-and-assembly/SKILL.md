@@ -10,7 +10,7 @@ The difference between a "random AI clip montage" and a **professional cohesive 
 ## 1. The 6 Continuity Locks
 
 1. **Style Bible Prefix Lock:** Every shot prompt starts with the exact verbatim **Global Style Prefix** and uses the exact **Global Negative Prompt Lock** from `style_bible.md`.
-2. **Resolution & FPS Lock:** Every clip in a project shares identical dimensions (`480×832` or `832×480`) and native frame rate (`16 fps`). Never mix landscape and vertical generations.
+2. **Resolution & FPS Lock:** Every clip in a project shares identical dimensions (`480×832`, `832×480`, or `640×640`) and native frame rate (`16 fps` for Wan 2.1, `24 fps` for Wan 2.2 TI2V-5B). Never mix landscape and vertical generations or mixed model FPS in the same sequence.
 3. **Character / Prop Anchor Lock:** Copy the subject's verbatim anchor string (age, hair, outfit color, fabric, prop) into every shot where they appear.
 4. **Screen Direction & 180° Rule:** If a subject moves or looks **left-to-right** in `shot_03`, keep them moving/looking left-to-right in `shot_04` unless an intentional neutral/re-establishing cut resets direction.
 5. **Shot-Size Rhythm:** Avoid cutting between two nearly identical medium shots back-to-back (looks like a jump cut / glitch). Alternate deliberately:

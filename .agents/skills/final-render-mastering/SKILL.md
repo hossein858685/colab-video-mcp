@@ -5,7 +5,7 @@ description: Normalize, stitch, color-match, sync to audio, loudness-master (-14
 
 # Final Render & Mastering (`ffmpeg`)
 
-Combine individually generated 480p `16 fps` Wan 2.1 clips with the master audio track into a single cohesive, broadcast-ready **1080p MP4**.
+Combine individually generated 480p clips (`16 fps` Wan 2.1 or `24 fps` Wan 2.2 TI2V-5B) with the master audio track into a single cohesive, broadcast-ready **1080p MP4**.
 
 ## 1. Normalize Every Clip First (Prevent Concat Failures)
 
@@ -25,7 +25,7 @@ ffmpeg -hide_banner -y -i clips/shot_01_v1.mp4 \
 ```
 
 - Trim any shaky first/last frames using `-ss <offset>` before `-t <duration>` when needed.
-- **Better frame interpolation (`16 → 30/32 fps`):** Avoid slow CPU-bound `ffmpeg minterpolate` on long batches. Prefer **RIFE** (`ComfyUI-Frame-Interpolation` or `REAL-Video-Enhancer` with RIFE 4.x) for cleaner, faster optical flow.
+- **Better frame interpolation (`16/24 → 30 fps`):** Avoid slow CPU-bound `ffmpeg minterpolate` on long batches. Prefer **RIFE** (`ComfyUI-Frame-Interpolation` or `REAL-Video-Enhancer` with RIFE 4.x) for cleaner, faster optical flow.
 - **Optional AI upscaling:** For hero shots where Lanczos + subtle `unsharp` feels soft, run **SeedVR2 (3B INT8 ~3.4 GB)** or **Real-CUGAN / Real-ESRGAN** per shot before stitching.
 
 ## 2. Stitch Clips Together
@@ -90,7 +90,7 @@ ffmpeg -hide_banner -y -i audio/voiceover.mp3 -i audio/bgm.mp3 \
     [1:a]volume=0.22[bgm];\
     [bgm][0:a]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[ducked];\
     [0:a][ducked]amix=inputs=2:duration=first:normalize=0,\
-    alimiter=limit=0.95[out]" \
+    afade=t=in:st=0:d=0.10,alimiter=limit=0.95[out]" \
   -map "[out]" -ar 48000 -ac 2 \
   normalized/premix_audio.wav
 ```
@@ -109,16 +109,16 @@ Copy `input_i`, `input_tp`, `input_lra`, `input_thresh`, and `target_offset` fro
 
 ```bash
 ffmpeg -hide_banner -y -i normalized/premix_audio.wav \
-  -af "loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=<input_i>:measured_TP=<input_tp>:measured_LRA=<input_lra>:measured_thresh=<input_thresh>:offset=<target_offset>:linear=true,afade=t=in:st=0:d=0.10" \
+  -af "loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=<input_i>:measured_TP=<input_tp>:measured_LRA=<input_lra>:measured_thresh=<input_thresh>:offset=<target_offset>:linear=true" \
   -ar 48000 -ac 2 -c:a aac -b:a 192k \
   normalized/audio_master.m4a
 ```
 
-*(Note: if `linear=true` would push true peak over `-1.5 dBTP`, `ffmpeg` automatically falls back to dynamic mode—run a gentle `alimiter` in premix first if needed.)*
+*(Note: if `linear=true` would push true peak over `-1.5 dBTP`, `ffmpeg` automatically falls back to dynamic mode—run a gentle `alimiter` in premix first if needed. Targeting `-1.5 dBTP` leaves `0.5 dB` headroom for AAC encoding spikes before the `-1.0 dBTP` QA gate.)*
 
 ## 5. Final Mux & Platform Export
 
-Lock final video cleanly to the mastered audio with fast-start streaming metadata:
+Lock final video cleanly to the mastered audio with explicit **BT.709** color tags (prevents playback color shift on Instagram Reels, Telegram, and QuickTime) and fast-start streaming metadata:
 
 ```bash
 ffmpeg -hide_banner -y \
@@ -126,6 +126,7 @@ ffmpeg -hide_banner -y \
   -i normalized/audio_master.m4a \
   -map 0:v:0 -map 1:a:0 \
   -c:v libx264 -profile:v high -level 4.1 -crf 18 -preset slow -pix_fmt yuv420p \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 \
   -c:a copy \
   -shortest -movflags +faststart \
   final/master_1080p.mp4
@@ -133,8 +134,8 @@ ffmpeg -hide_banner -y \
 
 | Platform Preset | Resolution | FPS | Loudness | Bitrate / CRF |
 | :--- | :---: | :---: | :---: | :--- |
-| Instagram Reels / Shorts / TikTok | `1080×1920` (9:16) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18 |
-| YouTube Landscape | `1920×1080` (16:9) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18 |
+| Instagram Reels / Shorts / TikTok | `1080×1920` (9:16) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18, BT.709 |
+| YouTube Landscape | `1920×1080` (16:9) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18, BT.709 |
 
 ## 6. Final Verification Gate (`qa_video.py`)
 
@@ -145,12 +146,13 @@ python3 .agents/skills/final-render-mastering/scripts/qa_video.py \
   final/master_1080p.mp4 \
   --target-lufs -14 \
   --max-tp -1.0 \
+  --expected-duration <total_audio_sec_from_shotlist> \
   --contact-sheet final/qa_contact_sheet.jpg
 ```
 
 It verifies:
-- Video `yuv420p` compatibility, exact resolution/FPS, and audio `48000 Hz`.
-- Zero unintended **black spans** (`blackdetect`), **frozen frames** (`freezedetect`), or **dead silence** ≥ 1.0s (`silencedetect`).
+- Video stream presence, `yuv420p` compatibility, exact duration vs `--expected-duration` (`±0.25s` default, catches accidental `-shortest` truncation), and audio `48000 Hz`.
+- Zero unintended **black spans** (`blackdetect`), **frozen frames** (`freezedetect`), or **dead silence** ≥ 1.0s (`silencedetect`), failing immediately if `ffmpeg` exits non-zero.
 - Integrated loudness within **`-14 ± 0.5 LUFS`** and true peak **`≤ -1.0 dBTP`** (with `0.05 dB` encoder slack).
 - Exports a single **`4×3` (12-moment) contact sheet** (`final/qa_contact_sheet.jpg`) to spot bad cuts, aspect distortion, or caption clipping in one glance.
 

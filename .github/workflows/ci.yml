@@ -9,10 +9,17 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Check shell script syntax
-        run: bash -n setup.sh
+      - name: Check shell script syntax and early validation
+        run: |
+          bash -n setup.sh
+          if MODEL_PROFILE=invalid_profile bash setup.sh >/tmp/setup_bad.log 2>&1; then
+            echo "Expected invalid MODEL_PROFILE to fail"
+            exit 1
+          fi
+          grep -q "Invalid MODEL_PROFILE" /tmp/setup_bad.log
+          echo "SETUP VALIDATION OK"
 
       - name: Validate JSON files (notebook and workflows)
         run: |
@@ -22,7 +29,7 @@ jobs:
             echo "JSON OK: $f"
           done
 
-      - name: Validate Python scripts and workflow node references
+      - name: Validate Python scripts, skills, notebook, and workflow invariants
         run: |
           python3 -B - <<'PY'
           import ast, json, pathlib, re
@@ -41,7 +48,7 @@ jobs:
               assert m and "name:" in m.group(1) and "description:" in m.group(1), f"Bad frontmatter: {md}"
               print("SKILL OK:", md)
 
-          # 3. Workflow graph reference check
+          # 3. Workflow graph reference & model/VAE/FPS/resolution checks
           for wf in sorted(pathlib.Path("workflows").glob("*.json")):
               data = json.loads(wf.read_text(encoding="utf-8"))
               for node_id, node in data.items():
@@ -49,10 +56,20 @@ jobs:
                   for key, val in node["inputs"].items():
                       if isinstance(val, list) and len(val) == 2 and isinstance(val[0], str):
                           assert val[0] in data, f"Broken link {node_id}.{key} -> {val[0]} in {wf}"
-              # Guard against mixing Wan 2.1 VAE with Wan 2.2 TI2V-5B
               raw = wf.read_text(encoding="utf-8")
-              if "Wan2.2-TI2V-5B" in raw:
+              is_wan22 = "Wan2.2-TI2V-5B" in raw
+              if is_wan22:
                   assert "wan2.2_vae.safetensors" in raw, f"Wan 2.2 TI2V-5B must use wan2.2_vae.safetensors: {wf}"
+              for node in data.values():
+                  ct = node["class_type"]
+                  inp = node["inputs"]
+                  if ct in ("EmptyHunyuanLatentVideo", "Wan22ImageToVideoLatent"):
+                      step = 32 if ct == "Wan22ImageToVideoLatent" else 16
+                      assert inp["width"] % step == 0 and inp["height"] % step == 0, f"{wf}: size not divisible by {step}"
+                      assert (inp["length"] - 1) % 4 == 0, f"{wf}: length must be 4n+1"
+                  if ct == "VHS_VideoCombine":
+                      expected_fps = 24 if is_wan22 else 16
+                      assert inp["frame_rate"] == expected_fps, f"{wf}: expected frame_rate={expected_fps}, got {inp['frame_rate']}"
               print("WORKFLOW OK:", wf)
 
           # 4. Notebook cells compile check
@@ -78,6 +95,14 @@ jobs:
           assert m['riser']['peak_offset_ms'] > 1000, f'Expected late peak for riser: {m[\"riser\"]}'
           print('SFX MANIFEST OK:', m['riser']['peak_offset_ms'], 'ms')
           "
+          # Invalid SFX duration must fail cleanly
+          if python3 -B .agents/skills/sound-design-and-sfx/scripts/make_sfx.py bass-hit --duration 0 --out-dir "$TMPD/sfx_bad"; then
+            echo "Expected --duration 0 to fail"; exit 1
+          fi
+          if python3 -B .agents/skills/sound-design-and-sfx/scripts/make_sfx.py bass-hit --duration -1 --out-dir "$TMPD/sfx_bad"; then
+            echo "Expected --duration -1 to fail"; exit 1
+          fi
+
           cat > "$TMPD/ok.srt" <<'EOF'
           1
           00:00:00,000 --> 00:00:02,500
@@ -85,10 +110,81 @@ jobs:
 
           2
           00:00:02,700 --> 00:00:05,200
-          فاصله استاندارد و خوانایی خوب
+          فاصلهٔ استاندارد و خواناییِ خوب
           EOF
           python3 -B .agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py "$TMPD/ok.srt" --strict
+
+          # Verify MarginL and unbalanced bidi isolate checks catch defects
+          cat > "$TMPD/bad.ass" <<'EOF'
+          [Script Info]
+          PlayResX: 1080
+          PlayResY: 1920
+          [V4+ Styles]
+          Format: Name, Fontname, Fontsize, MarginL, MarginR, MarginV
+          Style: Default,Vazirmatn,64,40,140,400
+          [Events]
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+          Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,تست ⁦ComfyUI بدون بستن
+          EOF
+          python3 -B -c "
+          import json, subprocess, sys
+          r = subprocess.run([sys.executable, '-B', '.agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py', '$TMPD/bad.ass', '--json'], capture_output=True, text=True)
+          codes = {i['code'] for i in json.loads(r.stdout)['issues']}
+          assert 'SAFE_ZONE_LEFT' in codes and 'BIDI_UNBALANCED' in codes, codes
+          print('CAPTION EDGE CASES OK:', sorted(codes))
+          "
+
+          # Verify analyze_audio defaults (24fps -> 121, 1:1 -> 640x640) & send_telegram_video URL/caption checks
+          python3 -B -c "
+          import importlib.util, urllib.parse
+          s1 = importlib.util.spec_from_file_location('aa', '.agents/skills/audio-to-shotlist/scripts/analyze_audio.py')
+          aa = importlib.util.module_from_spec(s1); s1.loader.exec_module(aa)
+          assert aa.default_max_frames(16) == 81 and aa.default_max_frames(24) == 121
+          assert aa.resolve_res_map()['1:1'] == [640, 640]
+          s2 = importlib.util.spec_from_file_location('tg', '.agents/skills/telegram-video-delivery/scripts/send_telegram_video.py')
+          tg = importlib.util.module_from_spec(s2); s2.loader.exec_module(tg)
+          assert tg.is_standard_telegram_api(urllib.parse.urlparse('https://api.telegram.org'))
+          assert tg.is_standard_telegram_api(urllib.parse.urlparse('HTTPS://API.TELEGRAM.ORG:443'))
+          assert not tg.is_standard_telegram_api(urllib.parse.urlparse('http://127.0.0.1:8081'))
+          print('UNIT CHECKS OK')
+          "
+
           python3 -B .agents/skills/audio-to-shotlist/scripts/analyze_audio.py --help > /dev/null
           python3 -B .agents/skills/final-render-mastering/scripts/qa_video.py --help > /dev/null
           python3 -B .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py --help > /dev/null
+
+          # Verify send_telegram_video rejects overlong captions and missing thumbnails
+          touch "$TMPD/dummy.mp4"
+          LONG_CAP=$(python3 -c "print('x' * 1025)")
+          if python3 -B .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py "$TMPD/dummy.mp4" --caption "$LONG_CAP" --dry-run; then
+            echo "Expected >1024 char caption to fail"; exit 1
+          fi
+          if python3 -B .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py "$TMPD/dummy.mp4" --thumb "$TMPD/missing.jpg" --dry-run; then
+            echo "Expected missing --thumb to fail"; exit 1
+          fi
+          rm -rf "$TMPD"
+
+      - name: Smoke-test qa_video.py with synthetic ffmpeg MP4
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          fi
+          TMPD=$(mktemp -d)
+          # Build a 2.5s animated test clip + -14 LUFS sine audio at 48 kHz
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i "testsrc=size=320x568:rate=30:duration=2.5" \
+            -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2.5" \
+            -af "loudnorm=I=-14:TP=-1.5:LRA=11" \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 -ac 2 \
+            "$TMPD/ok.mp4"
+          python3 -B .agents/skills/final-render-mastering/scripts/qa_video.py \
+            "$TMPD/ok.mp4" --expected-duration 2.5 --contact-sheet "$TMPD/sheet.jpg"
+          test -s "$TMPD/sheet.jpg"
+          # Audio-only MP4 must FAIL (missing video stream)
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=2.0" \
+            -c:a aac -ar 48000 "$TMPD/audio_only.mp4"
+          if python3 -B .agents/skills/final-render-mastering/scripts/qa_video.py "$TMPD/audio_only.mp4" --no-audio; then
+            echo "Expected audio-only MP4 to fail missing video check"; exit 1
+          fi
           rm -rf "$TMPD"

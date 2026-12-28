@@ -112,7 +112,7 @@
     "class_type": "VHS_VideoCombine",
     "inputs": {
       "images": ["10", 0],
-      "frame_rate": 16,
+      "frame_rate": 24,
       "loop_count": 0,
       "filename_prefix": "wan22_i2v/shot",
       "format": "video/h264-mp4",
@@ -124,7 +124,7 @@
       "save_output": true
     },
     "_meta": {
-      "title": "Save MP4 (16 fps H.264)"
+      "title": "Save MP4 (24 fps H.264)"
     }
   }
 }

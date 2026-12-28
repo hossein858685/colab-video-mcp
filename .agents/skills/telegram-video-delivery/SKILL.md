@@ -36,13 +36,14 @@ Optional flags:
 - `--auto-thumb` — Auto-extract a cover JPEG frame via `ffmpeg` (cleaned up automatically after upload).
 - `--document` — Send as uncompressed file (`sendDocument`) instead of streaming video (`sendVideo`).
 - `--silent` — Send without notification sound.
-- `--dry-run` — Validate file existence, size, limit mode, and `ffprobe` metadata without uploading.
+- `--timeout <SEC>` — Upload timeout in seconds (default: `600` cloud / `1800` Local Bot API for up to 2 GB).
+- `--dry-run` — Validate file existence, size, limit mode, caption length, and `ffprobe` metadata without uploading.
 
 The script automatically:
 1. Probes `width`, `height`, and `duration` with `ffprobe` so Telegram renders the inline player at the exact aspect ratio (e.g., 9:16 vertical).
-2. Passes `supports_streaming=true` for instant playback and hides the bot token URL from process listings (`ps` / `/proc`) using `curl --config -` over `stdin`.
-3. Retries transient network errors (`--connect-timeout 15 --max-time 600 --retry 2`) and warns if plain `http://` is used with a non-loopback server.
-4. Enforces **50 MB** on standard `api.telegram.org` or **2000 MB (~2 GB)** when `TELEGRAM_API_BASE` / `--api-base` points to a Local Bot API Server.
+2. Passes `supports_streaming=true` for instant playback, uses `--form-string` for all text fields (preventing `@`/`<` local-file parsing), and hides the bot token URL from process listings (`ps` / `/proc`) using `curl --config -` over `stdin`.
+3. Validates `caption ≤ 1024 chars` and thumbnail existence before uploading, retries transient network errors (`--connect-timeout 15 --retry 2`), and warns if plain `http://` is used with a non-loopback server.
+4. Enforces **50 MB** on standard `api.telegram.org` (normalized scheme/host/port) or **2000 MB (~2 GB)** when `TELEGRAM_API_BASE` / `--api-base` points to a Local Bot API Server.
 5. Prints only the sanitized result (`ok`, `message_id`, file size)—never the bot token.
 
 ## 3. Handling Large Files (> 50 MB)

@@ -60,6 +60,7 @@ Instagram Reels, TikTok, and YouTube Shorts cover the edges with UI buttons, use
 - **Top danger zone:** top `150–220 px` (search bar / progress / camera icon)
 - **Bottom danger zone:** bottom `340–420 px` (caption text, audio ticker, handle)
 - **Right danger zone:** right `120–160 px` (like, comment, share, save buttons)
+- **Left edge padding:** keep at least `90–110 px` clear (`MarginL = 110`) to prevent rounding/clipping on curved displays.
 - **Safe subtitle zone:** roughly `y = 1280–1500 px` centered horizontally (with bottom margin `MarginV = 360–440` in ASS).
 
 ## 5. Pre-Generation Director Checklist

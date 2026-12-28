@@ -3,7 +3,7 @@
 
 Supports speech pause detection (with optional highpass rumble cleanup),
 fixed-beat pacing for continuous music tracks, and exact 4n + 1 frame counts
-at 16 fps.
+at 16 fps (Wan 2.1, max 81) or 24 fps (Wan 2.2 TI2V-5B, max 121).
 """
 
 import argparse
@@ -54,6 +54,9 @@ def detect_silences(
         "-",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        err = result.stderr.strip().splitlines()[-1:] or ["ffmpeg failed"]
+        raise RuntimeError(f"ffmpeg silencedetect failed (code {result.returncode}): {err[0]}")
     output = result.stderr
 
     starts: list[float] = []
@@ -114,12 +117,27 @@ def build_fixed_beats(total: float, beat_sec: float, max_shot: float) -> list[tu
     return segments
 
 
+def default_max_frames(fps: int) -> int:
+    """Return safe ~5s max frame count snapped to 4n + 1."""
+    if fps <= 16:
+        return 81
+    if fps == 24:
+        return 121
+    n = max(4, math.floor((round(5.0 * fps) - 1) / 4))
+    return 4 * n + 1
+
+
 def wan_frame_count(target_sec: float, fps: int = 16, pad_frames: int = 0, max_frames: int = 81) -> int:
     """Round up to the nearest valid Wan 2.1/2.2 frame count (4n + 1)."""
     raw = math.ceil(target_sec * fps) + pad_frames
     n = max(4, math.ceil((raw - 1) / 4))
     frames = 4 * n + 1
     return min(frames, max_frames)
+
+
+def resolve_res_map() -> dict[str, list[int]]:
+    """Return safe dimensions divisible by 32 (required by Wan22ImageToVideoLatent)."""
+    return {"9:16": [480, 832], "16:9": [832, 480], "1:1": [640, 640]}
 
 
 def main() -> int:
@@ -131,6 +149,8 @@ def main() -> int:
         default="auto",
         help="Cut strategy: silence (VO pauses), music (even beat grid), or auto fallback (default: auto)",
     )
+    parser.add_argument("--fps", type=int, default=16, help="Native model FPS: 16 for Wan 2.1, 24 for Wan 2.2 TI2V-5B (default: 16)")
+    parser.add_argument("--max-frames", type=int, default=None, help="Override max 4n+1 frame cap (default: 81 @ 16fps, 121 @ 24fps)")
     parser.add_argument("--noise-db", type=float, default=-32.0, help="Silence threshold in dB (default: -32)")
     parser.add_argument("--min-silence", type=float, default=0.25, help="Minimum silence duration in seconds (default: 0.25)")
     parser.add_argument("--highpass", type=int, default=80, help="Highpass Hz filter before silencedetect (0 to disable)")
@@ -142,18 +162,44 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=None, help="Output JSON path (stdout if omitted)")
     args = parser.parse_args()
 
+    if args.fps <= 0:
+        print("Error: --fps must be > 0.", file=sys.stderr)
+        return 1
+    if args.min_shot <= 0 or args.max_shot <= 0 or args.beat_sec <= 0:
+        print("Error: --min-shot, --max-shot, and --beat-sec must be > 0.", file=sys.stderr)
+        return 1
+    if args.pad_frames < 0:
+        print("Error: --pad-frames must be >= 0.", file=sys.stderr)
+        return 1
+
+    max_frames = args.max_frames if args.max_frames is not None else default_max_frames(args.fps)
+    if max_frames < 17 or (max_frames - 1) % 4 != 0:
+        print(f"Error: --max-frames ({max_frames}) must be >= 17 and satisfy 4n + 1.", file=sys.stderr)
+        return 1
+
     if not args.audio.is_file():
         print(f"Error: file not found: {args.audio}", file=sys.stderr)
         return 1
 
-    res_map = {"9:16": [480, 832], "16:9": [832, 480], "1:1": [624, 624]}
-    total = probe_duration(args.audio)
+    res_map = resolve_res_map()
+    try:
+        total = probe_duration(args.audio)
+    except FileNotFoundError:
+        print("Error: ffmpeg/ffprobe are required on PATH.", file=sys.stderr)
+        return 1
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        print(f"Error: could not probe audio duration: {exc}", file=sys.stderr)
+        return 1
 
     strategy_used = args.mode
     if args.mode == "music":
         segments = build_fixed_beats(total, args.beat_sec, args.max_shot)
     else:
-        silences = detect_silences(args.audio, args.noise_db, args.min_silence, args.highpass)
+        try:
+            silences = detect_silences(args.audio, args.noise_db, args.min_silence, args.highpass)
+        except (FileNotFoundError, RuntimeError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
         if args.mode == "auto" and total > 6.0 and not silences:
             segments = build_fixed_beats(total, args.beat_sec, args.max_shot)
             strategy_used = "music_fallback"
@@ -162,24 +208,34 @@ def main() -> int:
             strategy_used = "silence"
 
     shots = []
+    clamped_count = 0
     for idx, (start, end) in enumerate(segments, start=1):
         target = round(end - start, 2)
-        frames = wan_frame_count(target, fps=16, pad_frames=args.pad_frames)
-        shots.append(
-            {
-                "id": f"shot_{idx:02d}",
-                "start_sec": start,
-                "end_sec": end,
-                "target_sec": target,
-                "wan_frames": frames,
-                "generated_sec": round(frames / 16.0, 2),
-                "transition_out": "cut",
-                "audio_cue": "",
-                "visual_intent": "",
-                "energy": "medium",
-                "first_frame_prompt": "",
-                "motion_prompt": "",
-            }
+        desired_raw = math.ceil(target * args.fps) + args.pad_frames
+        frames = wan_frame_count(target, fps=args.fps, pad_frames=args.pad_frames, max_frames=max_frames)
+        shot: dict = {
+            "id": f"shot_{idx:02d}",
+            "start_sec": start,
+            "end_sec": end,
+            "target_sec": target,
+            "wan_frames": frames,
+            "generated_sec": round(frames / float(args.fps), 2),
+            "transition_out": "cut",
+            "audio_cue": "",
+            "visual_intent": "",
+            "energy": "medium",
+            "first_frame_prompt": "",
+            "motion_prompt": "",
+        }
+        if desired_raw > max_frames:
+            shot["pad_clamped"] = True
+            clamped_count += 1
+        shots.append(shot)
+
+    if clamped_count:
+        print(
+            f"Warning: {clamped_count} shot(s) hit max_frames={max_frames} @ {args.fps}fps and lost part of --pad-frames={args.pad_frames}.",
+            file=sys.stderr,
         )
 
     sum_target = round(sum(s["target_sec"] for s in shots), 2)
@@ -192,14 +248,15 @@ def main() -> int:
         "analysis_mode": strategy_used,
         "aspect_ratio": args.aspect,
         "resolution": res_map[args.aspect],
-        "native_fps": 16,
+        "native_fps": args.fps,
+        "max_frames": max_frames,
         "shots": shots,
     }
 
     text = json.dumps(payload, indent=2, ensure_ascii=False)
     if args.output:
         args.output.write_text(text + "\n", encoding="utf-8")
-        print(f"Wrote {len(shots)} shots ({total:.2f}s total, mode={strategy_used}) to {args.output}")
+        print(f"Wrote {len(shots)} shots ({total:.2f}s total, mode={strategy_used}, {args.fps}fps) to {args.output}")
     else:
         print(text)
     return 0

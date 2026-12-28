@@ -13,6 +13,31 @@ COMFY_DIR="/content/ComfyUI"
 DRIVE_CACHE="/content/drive/MyDrive/Colab_Model_Cache"
 REPO_DIR="${REPO_DIR:-/content/repo}"
 
+# Validate configuration immediately before GPU checks or multi-GB downloads.
+case "$MODEL_PROFILE" in
+    wan21_1.3b|wan22_ti2v_5b_gguf|both) ;;
+    *)
+        echo "ERROR: Invalid MODEL_PROFILE='$MODEL_PROFILE' (use wan21_1.3b | wan22_ti2v_5b_gguf | both)"
+        exit 1
+        ;;
+esac
+case "$TEXT_ENCODER" in
+    gguf_q5|gguf_q4|fp8) ;;
+    *)
+        echo "ERROR: Invalid TEXT_ENCODER='$TEXT_ENCODER' (use gguf_q5 | gguf_q4 | fp8)"
+        exit 1
+        ;;
+esac
+if [ "$MODEL_PROFILE" = "wan22_ti2v_5b_gguf" ] || [ "$MODEL_PROFILE" = "both" ]; then
+    case "$WAN22_QUANT" in
+        Q4_K_M|Q6_K) ;;
+        *)
+            echo "ERROR: Invalid WAN22_QUANT='$WAN22_QUANT' (use Q4_K_M | Q6_K)"
+            exit 1
+            ;;
+    esac
+fi
+
 echo "=== 0. بررسی GPU و محیط اجرا ==="
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
     nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv,noheader
@@ -44,9 +69,16 @@ if [ "$INSTALL_PERSIAN_FONT" = "1" ] && ! fc-list 2>/dev/null | grep -qi "Vazirm
     mkdir -p /usr/local/share/fonts/vazirmatn
     TMP_FONT_ZIP="$(mktemp /tmp/vazirmatn.XXXXXX.zip)"
     if wget -q "https://github.com/rastikerdar/vazirmatn/releases/download/v33.003/vazirmatn-v33.003.zip" -O "$TMP_FONT_ZIP"; then
-        unzip -oq -j "$TMP_FONT_ZIP" "fonts/ttf/*.ttf" -d /usr/local/share/fonts/vazirmatn || true
-        fc-cache -f >/dev/null 2>&1 || true
-        echo "فونت Vazirmatn نصب شد."
+        if unzip -oq -j "$TMP_FONT_ZIP" "*fonts/ttf/*.ttf" -d /usr/local/share/fonts/vazirmatn; then
+            fc-cache -f >/dev/null 2>&1 || true
+            if fc-list 2>/dev/null | grep -qi "Vazirmatn"; then
+                echo "فونت Vazirmatn با موفقیت نصب شد."
+            else
+                echo "WARNING: Vazirmatn TTF files extracted, but fontconfig did not register Vazirmatn."
+            fi
+        else
+            echo "WARNING: Failed to extract Vazirmatn TTF files from zip; continuing."
+        fi
     else
         echo "WARNING: Failed to download Vazirmatn font; continuing."
     fi
@@ -61,24 +93,34 @@ cd "$COMFY_DIR"
 pip_fast -r requirements.txt
 
 # Sanity check that Colab's CUDA PyTorch was not replaced with a CPU build
-python3 - <<'PY'
-import torch
-print(f"PyTorch: {torch.__version__} | CUDA available: {torch.cuda.is_available()}")
-if torch.cuda.is_available():
+ALLOW_CPU="$ALLOW_CPU" python3 - <<'PY'
+import os, sys, torch
+cuda_ok = torch.cuda.is_available()
+print(f"PyTorch: {torch.__version__} | CUDA available: {cuda_ok}")
+if cuda_ok:
     print(f"Device: {torch.cuda.get_device_name(0)} | CC: {torch.cuda.get_device_capability(0)}")
+elif os.environ.get("ALLOW_CPU") != "1":
+    print("ERROR: CUDA PyTorch is unavailable after dependency install!", file=sys.stderr)
+    sys.exit(1)
 PY
 
 echo "=== 3. نصب نودهای ضروری (ComfyUI-GGUF و ComfyUI-VideoHelperSuite) ==="
 mkdir -p custom_nodes
 cd custom_nodes
 
-if [ ! -d "ComfyUI-GGUF" ]; then
+if [ ! -d "ComfyUI-GGUF/.git" ]; then
+    rm -rf ComfyUI-GGUF
     git clone --depth 1 https://github.com/city96/ComfyUI-GGUF.git
+fi
+if [ -f "ComfyUI-GGUF/requirements.txt" ]; then
     pip_fast -r ComfyUI-GGUF/requirements.txt
 fi
 
-if [ ! -d "ComfyUI-VideoHelperSuite" ]; then
+if [ ! -d "ComfyUI-VideoHelperSuite/.git" ]; then
+    rm -rf ComfyUI-VideoHelperSuite
     git clone --depth 1 https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git
+fi
+if [ -f "ComfyUI-VideoHelperSuite/requirements.txt" ]; then
     pip_fast -r ComfyUI-VideoHelperSuite/requirements.txt
 fi
 
@@ -87,9 +129,21 @@ cd "$COMFY_DIR"
 echo "=== 4. دانلود / بازیابی مدل‌ها ==="
 mkdir -p models/diffusion_models models/unet models/text_encoders models/vae models/loras
 
+atomic_copy() {
+    local src="$1"
+    local dst="$2"
+    local tmp="${dst}.tmp.$$"
+    mkdir -p "$(dirname "$dst")"
+    if cp -f "$src" "$tmp" && mv -f "$tmp" "$dst"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
 # Idempotent downloader with optional Drive-to-local-SSD caching.
 # Reading weights directly from Google Drive slows inference significantly,
-# so cached files are copied once to /content/ComfyUI/models.
+# so cached files are copied atomically once to /content/ComfyUI/models.
 download_model() {
     local url="$1"
     local dest_dir="$2"
@@ -106,8 +160,10 @@ download_model() {
 
     if [ "$CACHE_MODELS_DRIVE" = "1" ] && [ -d "/content/drive/MyDrive" ] && [ -s "$cache_file" ]; then
         echo "[CACHE] Copying $filename from Google Drive to local SSD..."
-        cp -f "$cache_file" "$target"
-        return 0
+        if atomic_copy "$cache_file" "$target"; then
+            return 0
+        fi
+        echo "WARNING: Failed copying $filename from Drive cache; falling back to download."
     fi
 
     echo "[DOWN] Downloading $filename..."
@@ -116,10 +172,9 @@ download_model() {
         "$url" -d "$dest_dir" -o "$filename"
 
     if [ "$CACHE_MODELS_DRIVE" = "1" ] && [ -d "/content/drive/MyDrive" ]; then
-        mkdir -p "$(dirname "$cache_file")"
         if [ ! -s "$cache_file" ]; then
             echo "[CACHE] Saving $filename to Google Drive cache..."
-            cp -f "$target" "$cache_file" || echo "WARNING: Could not copy $filename to Drive (check Drive free space)."
+            atomic_copy "$target" "$cache_file" || echo "WARNING: Could not copy $filename to Drive (check Drive free space)."
         fi
     fi
 }
@@ -141,10 +196,6 @@ case "$TEXT_ENCODER" in
             "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors" \
             "models/text_encoders" "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
         ;;
-    *)
-        echo "ERROR: Invalid TEXT_ENCODER='$TEXT_ENCODER' (use gguf_q5 | gguf_q4 | fp8)"
-        exit 1
-        ;;
 esac
 
 # --- Profile A: Wan 2.1 T2V 1.3B FP16 (default, fastest & safest on T4) ---
@@ -159,15 +210,7 @@ fi
 
 # --- Profile B: Wan 2.2 TI2V-5B GGUF (hybrid T2V + I2V in one model) ---
 if [ "$MODEL_PROFILE" = "wan22_ti2v_5b_gguf" ] || [ "$MODEL_PROFILE" = "both" ]; then
-    case "$WAN22_QUANT" in
-        Q4_K_M|Q6_K)
-            WAN22_FILE="Wan2.2-TI2V-5B-${WAN22_QUANT}.gguf"
-            ;;
-        *)
-            echo "ERROR: Invalid WAN22_QUANT='$WAN22_QUANT' (use Q4_K_M | Q6_K)"
-            exit 1
-            ;;
-    esac
+    WAN22_FILE="Wan2.2-TI2V-5B-${WAN22_QUANT}.gguf"
     # Place GGUF UNET in models/unet/ for universal ComfyUI-GGUF compatibility.
     download_model \
         "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/${WAN22_FILE}" \
@@ -176,11 +219,6 @@ if [ "$MODEL_PROFILE" = "wan22_ti2v_5b_gguf" ] || [ "$MODEL_PROFILE" = "both" ];
     download_model \
         "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors" \
         "models/vae" "wan2.2_vae.safetensors"
-fi
-
-if [ "$MODEL_PROFILE" != "wan21_1.3b" ] && [ "$MODEL_PROFILE" != "wan22_ti2v_5b_gguf" ] && [ "$MODEL_PROFILE" != "both" ]; then
-    echo "ERROR: Invalid MODEL_PROFILE='$MODEL_PROFILE' (use wan21_1.3b | wan22_ti2v_5b_gguf | both)"
-    exit 1
 fi
 
 echo "=== 5. کپی کردن ورک‌فلوهای آماده از ریپو ==="
@@ -192,10 +230,14 @@ if [ -d "${REPO_DIR}/workflows" ]; then
 fi
 
 echo "=== 6. دانلود Cloudflare Tunnel ==="
-if [ ! -f "/content/cloudflared" ]; then
-    wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /content/cloudflared
-    chmod +x /content/cloudflared
+if [ ! -s "/content/cloudflared" ] || ! /content/cloudflared --version >/dev/null 2>&1; then
+    TMP_CF="/content/cloudflared.tmp.$$"
+    wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O "$TMP_CF"
+    chmod +x "$TMP_CF"
+    "$TMP_CF" --version >/dev/null
+    mv -f "$TMP_CF" /content/cloudflared
 fi
+/content/cloudflared --version | head -n 1
 
 echo "=== فضای مصرفی دیسک ==="
 df -h /content | tail -n 1

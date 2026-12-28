@@ -125,6 +125,7 @@ def render_kind(kind: str, duration: float, seed: int) -> tuple[list[float], flo
 
     if kind == "bass-hit":
         phase = 0.0
+        fade_out = min(n // 4, int(0.010 * SAMPLE_RATE))
         for i in range(n):
             t = i / SAMPLE_RATE
             freq = 36.0 + 95.0 * math.exp(-t * 14.0)
@@ -132,16 +133,21 @@ def render_kind(kind: str, duration: float, seed: int) -> tuple[list[float], flo
             env = math.exp(-t * 3.4) * (1.0 - math.exp(-t * 220.0))
             punch = 0.25 * rng.uniform(-1.0, 1.0) * math.exp(-t * 55.0)
             samples[i] = (math.sin(phase) + 0.25 * math.sin(2.0 * phase) + punch) * env
+        for i in range(fade_out):
+            samples[-1 - i] *= i / max(1, fade_out)
         return normalize_and_measure(samples, -1.5)
 
     if kind == "thump":
         phase = 0.0
+        fade_out = min(n // 4, int(0.010 * SAMPLE_RATE))
         for i in range(n):
             t = i / SAMPLE_RATE
             freq = 48.0 + 82.0 * math.exp(-t * 26.0)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
             env = math.exp(-t * 8.5) * (1.0 - math.exp(-t * 350.0))
             samples[i] = math.sin(phase) * env
+        for i in range(fade_out):
+            samples[-1 - i] *= i / max(1, fade_out)
         return normalize_and_measure(samples, -2.0)
 
     if kind == "shimmer":
@@ -227,10 +233,16 @@ def main() -> int:
             print(f"Error: unknown kind '{k}'. Valid: {', '.join(KINDS)}, all", file=sys.stderr)
             return 1
 
+    if args.duration is not None and args.duration <= 0:
+        print(f"Error: --duration ({args.duration}) must be > 0.", file=sys.stderr)
+        return 1
+    if args.duration is not None and len(selected) > 1:
+        print("Warning: --duration applies only when generating a single kind; using defaults.", file=sys.stderr)
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict] = {}
     for idx, kind in enumerate(selected):
-        dur = args.duration if (args.duration and len(selected) == 1) else DEFAULT_DURATIONS[kind]
+        dur = args.duration if (args.duration is not None and len(selected) == 1) else DEFAULT_DURATIONS[kind]
         samples, peak_offset_ms = render_kind(kind, dur, args.seed + idx * 101)
         out_path = args.out_dir / f"{kind}.wav"
         write_wav_stereo(out_path, samples)

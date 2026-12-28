@@ -17,7 +17,16 @@ from urllib.parse import urlparse
 
 MAX_STANDARD_API_BYTES = 50 * 1024 * 1024       # 50 MB on api.telegram.org
 MAX_LOCAL_API_BYTES = 2000 * 1024 * 1024        # 2000 MB (~2 GB) on Local Bot API Server
+MAX_CAPTION_CHARS = 1024
 DEFAULT_API_BASE = "https://api.telegram.org"
+
+
+def is_standard_telegram_api(parsed) -> bool:
+    """Return True when parsed URL points to Telegram's standard 50 MB cloud API."""
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = parsed.port if parsed.port is not None else (443 if scheme == "https" else 80)
+    return scheme == "https" and host == "api.telegram.org" and port == 443
 
 
 def probe_video(video_path: Path) -> dict:
@@ -81,6 +90,8 @@ def extract_thumbnail(video_path: Path, dest_jpg: Path, duration: int | None) ->
 
 def escape_curl_config(value: str) -> str:
     """Escape a value for double-quoted curl --config syntax."""
+    if "\r" in value or "\n" in value:
+        raise ValueError("URL/token must not contain newline characters.")
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -93,11 +104,12 @@ def main() -> int:
         default=os.environ.get("TELEGRAM_API_BASE", DEFAULT_API_BASE),
         help="Bot API base URL (default: https://api.telegram.org; set local server URL for up to 2 GB)",
     )
-    parser.add_argument("--caption", default="", help="Optional caption text")
+    parser.add_argument("--caption", default="", help="Optional caption text (max 1024 chars)")
     parser.add_argument("--thumb", type=Path, default=None, help="Optional JPEG thumbnail path")
     parser.add_argument("--auto-thumb", action="store_true", help="Auto-generate a JPEG cover frame via ffmpeg")
     parser.add_argument("--document", action="store_true", help="Send as document instead of streaming video")
     parser.add_argument("--silent", action="store_true", help="Disable notification sound")
+    parser.add_argument("--timeout", type=int, default=None, help="Upload max-time in seconds (default: 600 cloud / 1800 local)")
     parser.add_argument("--dry-run", action="store_true", help="Validate file and metadata without uploading")
     args = parser.parse_args()
 
@@ -105,14 +117,29 @@ def main() -> int:
         print(f"Error: video file not found: {args.video}", file=sys.stderr)
         return 1
 
+    if args.thumb is not None and not args.thumb.is_file():
+        print(f"Error: thumbnail file not found: {args.thumb}", file=sys.stderr)
+        return 1
+
+    if len(args.caption) > MAX_CAPTION_CHARS:
+        print(
+            f"Error: caption length {len(args.caption)} exceeds Telegram's {MAX_CAPTION_CHARS}-character limit.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if any(ch in str(args.video) for ch in (";", ",")) or (args.thumb and any(ch in str(args.thumb) for ch in (";", ","))):
+        print("Error: file paths passed to curl -F must not contain ';' or ','. Rename the file first.", file=sys.stderr)
+        return 1
+
     api_base = args.api_base.rstrip("/")
     parsed = urlparse(api_base)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
         print(f"Error: invalid API base URL: {api_base}", file=sys.stderr)
         return 1
 
-    is_local_api = api_base != DEFAULT_API_BASE
-    if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+    is_local_api = not is_standard_telegram_api(parsed)
+    if parsed.scheme.lower() == "http" and (parsed.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
         print(
             f"Warning: using unencrypted http:// to non-loopback host '{parsed.hostname}' sends the bot token in cleartext.",
             file=sys.stderr,
@@ -120,6 +147,10 @@ def main() -> int:
 
     max_bytes = MAX_LOCAL_API_BYTES if is_local_api else MAX_STANDARD_API_BYTES
     limit_label = "2000 MB (Local Bot API)" if is_local_api else "50 MB (standard api.telegram.org)"
+    max_time = args.timeout if args.timeout is not None else (1800 if is_local_api else 600)
+    if max_time <= 0:
+        print("Error: --timeout must be > 0.", file=sys.stderr)
+        return 1
 
     size_bytes = args.video.stat().st_size
     size_mb = size_bytes / (1024 * 1024)
@@ -141,6 +172,7 @@ def main() -> int:
                     "file": args.video.name,
                     "size_mb": round(size_mb, 2),
                     "api_mode": "local_2gb" if is_local_api else "standard_50mb",
+                    "timeout_sec": max_time,
                     "auto_thumb": bool(args.auto_thumb and not args.thumb and not args.document),
                     **meta,
                 },
@@ -163,7 +195,7 @@ def main() -> int:
     url = f"{api_base}/bot{token}/{method}"
 
     temp_thumb_path: Path | None = None
-    thumb_path = args.thumb if (args.thumb and args.thumb.is_file()) else None
+    thumb_path = args.thumb
 
     try:
         if args.auto_thumb and not thumb_path and not args.document:
@@ -177,7 +209,11 @@ def main() -> int:
                 candidate.unlink(missing_ok=True)
 
         # Keep URL (which contains the bot token) out of argv / ps listings.
-        curl_config = f'url = "{escape_curl_config(url)}"\n'
+        try:
+            curl_config = f'url = "{escape_curl_config(url)}"\n'
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
         curl_cmd = [
             "curl",
             "-sS",
@@ -186,31 +222,31 @@ def main() -> int:
             "--connect-timeout",
             "15",
             "--max-time",
-            "600",
+            str(max_time),
             "--retry",
             "2",
             "--retry-delay",
             "3",
             "-X",
             "POST",
-            "-F",
+            "--form-string",
             f"chat_id={args.chat_id}",
             "-F",
             f"{field}=@{args.video}",
         ]
 
         if not args.document:
-            curl_cmd += ["-F", "supports_streaming=true"]
+            curl_cmd += ["--form-string", "supports_streaming=true"]
             for key in ("width", "height", "duration"):
                 if key in meta:
-                    curl_cmd += ["-F", f"{key}={meta[key]}"]
+                    curl_cmd += ["--form-string", f"{key}={meta[key]}"]
 
         if args.caption:
-            curl_cmd += ["-F", f"caption={args.caption}"]
+            curl_cmd += ["--form-string", f"caption={args.caption}"]
         if thumb_path:
             curl_cmd += ["-F", f"thumbnail=@{thumb_path}"]
         if args.silent:
-            curl_cmd += ["-F", "disable_notification=true"]
+            curl_cmd += ["--form-string", "disable_notification=true"]
 
         try:
             res = subprocess.run(curl_cmd, input=curl_config, capture_output=True, text=True)

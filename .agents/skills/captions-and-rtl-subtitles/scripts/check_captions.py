@@ -14,6 +14,13 @@ SRT_TIME_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{
 PERSIAN_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
 ASS_TAG_RE = re.compile(r"\{[^}]*\}")
+INVISIBLE_CHARS_RE = re.compile(r"[\u200b\u200c\u200d\u200e\u200f\u202a-\u202e\u2066-\u2069\u064b-\u065f\u0670]")
+BIDI_ISOLATE_RE = re.compile(r"\u2066[^\u2066\u2069]*\u2069")
+
+
+def visible_len(text: str) -> int:
+    """Measure visible character count excluding ZWNJ, bidi marks, and Arabic/Persian diacritics."""
+    return len(INVISIBLE_CHARS_RE.sub("", text))
 
 
 def parse_ass_time(text: str) -> float:
@@ -51,9 +58,17 @@ def load_ass(raw: str) -> tuple[list[dict], list[dict]]:
 
         if section == "[script info]":
             if s.lower().startswith("playresx:"):
-                play_res_x = int(s.split(":", 1)[1].strip())
+                raw_x = s.split(":", 1)[1].strip()
+                try:
+                    play_res_x = int(raw_x)
+                except ValueError:
+                    style_issues.append({"level": "warn", "code": "BAD_PLAYRES", "message": f"Invalid PlayResX value: {raw_x!r}."})
             elif s.lower().startswith("playresy:"):
-                play_res_y = int(s.split(":", 1)[1].strip())
+                raw_y = s.split(":", 1)[1].strip()
+                try:
+                    play_res_y = int(raw_y)
+                except ValueError:
+                    style_issues.append({"level": "warn", "code": "BAD_PLAYRES", "message": f"Invalid PlayResY value: {raw_y!r}."})
 
         elif section == "[v4+ styles]":
             if s.startswith("Format:"):
@@ -64,6 +79,7 @@ def load_ass(raw: str) -> tuple[list[dict], list[dict]]:
                 if play_res_y >= 1600 and play_res_x <= 1200:
                     margin_v = int(float(row.get("MarginV", "0") or 0))
                     margin_r = int(float(row.get("MarginR", "0") or 0))
+                    margin_l = int(float(row.get("MarginL", "0") or 0))
                     if margin_v < 320:
                         style_issues.append({
                             "level": "warn",
@@ -75,6 +91,12 @@ def load_ass(raw: str) -> tuple[list[dict], list[dict]]:
                             "level": "warn",
                             "code": "SAFE_ZONE_RIGHT",
                             "message": f"Style '{row.get('Name', '')}' MarginR={margin_r} < 90px (risks 9:16 right-side icon overlap).",
+                        })
+                    if margin_l < 90:
+                        style_issues.append({
+                            "level": "warn",
+                            "code": "SAFE_ZONE_LEFT",
+                            "message": f"Style '{row.get('Name', '')}' MarginL={margin_l} < 90px (risks 9:16 left-edge clipping).",
                         })
 
         elif section == "[events]":
@@ -91,24 +113,27 @@ def load_ass(raw: str) -> tuple[list[dict], list[dict]]:
     return cues, style_issues
 
 
-def load_srt(raw: str) -> list[dict]:
+def load_srt(raw: str) -> tuple[list[dict], list[dict]]:
     cues: list[dict] = []
-    blocks = re.split(r"\n\s*\n", raw.replace("\r\n", "\n").strip())
-    for block in blocks:
+    parse_issues: list[dict] = []
+    blocks = re.split(r"\n\s*\n", raw.replace("\r\n", "\n").strip()) if raw.strip() else []
+    for block_idx, block in enumerate(blocks, start=1):
         lines = [l for l in block.splitlines() if l.strip()]
         if not lines:
             continue
         ts_idx = 1 if (len(lines) >= 2 and lines[0].strip().isdigit()) else 0
         if ts_idx >= len(lines):
+            parse_issues.append({"level": "warn", "code": "BAD_SRT_BLOCK", "message": f"SRT block {block_idx}: missing timestamp line."})
             continue
         m = SRT_TIME_RE.match(lines[ts_idx].strip())
         if not m:
+            parse_issues.append({"level": "warn", "code": "BAD_SRT_BLOCK", "message": f"SRT block {block_idx}: invalid timestamp '{lines[ts_idx].strip()}'."})
             continue
         start = parse_srt_time(*m.groups()[:4])
         end = parse_srt_time(*m.groups()[4:])
         text = "\n".join(lines[ts_idx + 1 :]).strip()
         cues.append({"index": len(cues) + 1, "start": start, "end": end, "text": text})
-    return cues
+    return cues, parse_issues
 
 
 def validate_cues(
@@ -131,7 +156,7 @@ def validate_cues(
         dur = end - start
         lines = [l.strip() for l in cue["text"].splitlines() if l.strip()]
         flat = " ".join(lines)
-        char_count = len(flat)
+        char_count = visible_len(flat)
 
         if dur <= 0:
             issues.append({"level": "error", "code": "BAD_DURATION", "cue": idx, "message": f"Cue {idx}: end <= start ({dur:.2f}s)."})
@@ -150,17 +175,26 @@ def validate_cues(
             issues.append({"level": "warn", "code": "TOO_MANY_LINES", "cue": idx, "message": f"Cue {idx}: {len(lines)} lines > max {max_lines}."})
 
         for ln in lines:
-            if len(ln) > max_chars:
-                issues.append({"level": "warn", "code": "LINE_TOO_WIDE", "cue": idx, "message": f"Cue {idx}: line len {len(ln)} > {max_chars} chars."})
+            ln_len = visible_len(ln)
+            if ln_len > max_chars:
+                issues.append({"level": "warn", "code": "LINE_TOO_WIDE", "cue": idx, "message": f"Cue {idx}: line len {ln_len} > {max_chars} chars."})
 
-        # Mixed RTL/LTR hazard check
-        if PERSIAN_ARABIC_RE.search(flat) and LATIN_WORD_RE.search(flat):
-            if "\u2066" not in flat and "\u200f" not in flat and "\u200e" not in flat:
+        # Mixed RTL/LTR hazard & balanced Unicode isolate check
+        if flat.count("\u2066") != flat.count("\u2069"):
+            issues.append({
+                "level": "warn",
+                "code": "BIDI_UNBALANCED",
+                "cue": idx,
+                "message": f"Cue {idx}: unbalanced bidi isolate markers (\\u2066 count != \\u2069 count).",
+            })
+        elif PERSIAN_ARABIC_RE.search(flat) and LATIN_WORD_RE.search(flat):
+            outside_isolates = BIDI_ISOLATE_RE.sub("", flat)
+            if LATIN_WORD_RE.search(outside_isolates) and "\u200f" not in outside_isolates and "\u200e" not in outside_isolates:
                 issues.append({
                     "level": "warn",
                     "code": "BIDI_MIXED",
                     "cue": idx,
-                    "message": f"Cue {idx}: mixes Persian/Arabic and English without bidi isolate (\\u2066..\\u2069 or \\u200f).",
+                    "message": f"Cue {idx}: mixes Persian/Arabic and English without balanced bidi isolate (\\u2066..\\u2069 or \\u200f).",
                 })
 
         if prev_end is not None:
@@ -208,7 +242,8 @@ def main() -> int:
         cues, style_issues = load_ass(raw_text)
         issues.extend(style_issues)
     elif ext == ".srt":
-        cues = load_srt(raw_text)
+        cues, parse_issues = load_srt(raw_text)
+        issues.extend(parse_issues)
     else:
         print(f"Error: unsupported extension '{ext}' (use .ass or .srt).", file=sys.stderr)
         return 1

@@ -58,7 +58,7 @@ The first frame **already defines** the subject, colors, outfit, and scenery. Do
 
 ## Stage C — T2V Adaptation (For Default `wan2.1_t2v_1.3B_fp16`)
 
-This repository's default `setup.sh` profile (`MODEL_PROFILE=wan21_1.3b`) installs **`wan2.1_t2v_1.3B_fp16.safetensors`** (Text-to-Video). If you want true Stage B **Image-to-Video**, run `setup.sh` with **`MODEL_PROFILE=wan22_ti2v_5b_gguf`** (or `both`) and use `workflows/wan22_ti2v_5b_gguf_i2v_api.json`. When no I2V model is active, merge Stage A + Stage B into a single tight prompt (`80–120` words optimal for Wan 2.1—too short lets the model hallucinate random details):
+This repository's default `setup.sh` profile (`MODEL_PROFILE=wan21_1.3b`) installs **`wan2.1_t2v_1.3B_fp16.safetensors`** (Text-to-Video, `16 fps`). If you want true Stage B **Image-to-Video**, run `setup.sh` with **`MODEL_PROFILE=wan22_ti2v_5b_gguf`** (or `both`) and use `workflows/wan22_ti2v_5b_gguf_i2v_api.json` (native **`24 fps`**, match `start_image` aspect ratio to target dimensions because `Wan22ImageToVideoLatent` center-crops mismatches). When no I2V model is active, merge Stage A + Stage B into a single tight prompt (`80–120` words optimal for Wan 2.1—too short lets the model hallucinate random details):
 
 ```text
 [Global Style Prefix], [Shot Size + Angle], [Subject + Anchor Details]
