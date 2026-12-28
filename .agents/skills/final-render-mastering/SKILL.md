@@ -137,3 +137,7 @@ Confirm:
 - Audio codec is `aac`, `48000` Hz, `2` channels.
 - Final duration matches `total_audio_sec` (within `±0.1s`).
 - Extract 3 spot-check frames (start, middle, end) and confirm no black frames, stretched aspect ratio, or awkward cuts.
+
+## 7. Next Step — Deliver via Telegram Bot
+
+Once `final/master_1080p.mp4` passes verification, send it directly to the user using the `telegram-video-delivery` skill (handles `ffprobe` metadata, streaming preview, and the 50 MB Bot API size limit).
