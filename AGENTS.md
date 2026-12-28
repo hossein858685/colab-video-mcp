@@ -12,7 +12,7 @@ When producing a multi-shot video from start to finish, follow these skills in o
 4. **Generation:** `colab-video-operator` — Verify MCP connection, models/nodes, and Colab T4 limits, then generate clips sequentially into `Colab_Video_Outputs/<project>/`.
 5. **Continuity & QA:** `video-continuity-and-assembly` — Enforce visual/color/direction locks, chain last frames where needed, and re-roll only weak shots.
 6. **Final Master:** `final-render-mastering` — Normalize, stitch, unify color/grain, duck BGM under VO, master audio to `-14 LUFS`, and export 1080p H.264 MP4.
-7. **Bot Delivery:** `telegram-video-delivery` — Send the verified final MP4 (or compressed ≤50 MB delivery copy) to the user via Telegram Bot API using `TELEGRAM_BOT_TOKEN` / `TG_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+7. **Bot Delivery:** `telegram-video-delivery` — Send the verified final MP4 to the user via Telegram Bot API (`50 MB` on `api.telegram.org`, or up to `2000 MB / ~2 GB` with `TELEGRAM_API_BASE` pointing to a Local Bot API Server).
 
 ## Key Hardware Constraints
 

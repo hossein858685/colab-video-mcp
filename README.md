@@ -41,7 +41,7 @@
 | ۴ | [`colab-video-operator`](.agents/skills/colab-video-operator/SKILL.md) | کار با همین ویدیوساز (Colab T4 + ComfyUI + Wan 2.1 + MCP)، جلوگیری از OOM، مدیریت صف و عیب‌یابی |
 | ۵ | [`video-continuity-and-assembly`](.agents/skills/video-continuity-and-assembly/SKILL.md) | ساخت تکه‌تکه و یکپارچه ویدیو، حفظ پیوستگی تصویر/رنگ/جهت حرکت، زنجیره‌سازی فریم آخر به اول و کنترل کیفیت (QA) |
 | ۶ | [`final-render-mastering`](.agents/skills/final-render-mastering/SKILL.md) | نرمال‌سازی، اتصال کلیپ‌ها با `ffmpeg`، اصلاح رنگ و گرین یکپارچه، مسترینگ صدا (`-14 LUFS`) و خروجی نهایی 1080p |
-| ۷ | [`telegram-video-delivery`](.agents/skills/telegram-video-delivery/SKILL.md) | ارسال خروجی نهایی از طریق ربات تلگرام (با پشتیبانی از استریم، محدودیت ۵۰ مگابایت و عدم افشای توکن) + اسکریپت `send_telegram_video.py` |
+| ۷ | [`telegram-video-delivery`](.agents/skills/telegram-video-delivery/SKILL.md) | ارسال خروجی نهایی از طریق ربات تلگرام (تا ۵۰ مگابایت روی `api.telegram.org` و تا **۲ گیگابایت** با Local Bot API Server / `TELEGRAM_API_BASE`) + اسکریپت `send_telegram_video.py` |
 
 ### نکته مهم درباره اسکریپت آنالیز صدا
 ```bash

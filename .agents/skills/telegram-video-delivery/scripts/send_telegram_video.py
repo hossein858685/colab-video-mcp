@@ -13,7 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-MAX_BOT_API_BYTES = 50 * 1024 * 1024  # 50 MB standard Telegram Bot API limit
+MAX_STANDARD_API_BYTES = 50 * 1024 * 1024       # 50 MB on api.telegram.org
+MAX_LOCAL_API_BYTES = 2000 * 1024 * 1024        # 2000 MB (~2 GB) on Local Bot API Server
+DEFAULT_API_BASE = "https://api.telegram.org"
 
 
 def probe_video(video_path: Path) -> dict:
@@ -51,6 +53,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Send a final rendered video via Telegram Bot API.")
     parser.add_argument("video", type=Path, help="Path to the MP4 video file")
     parser.add_argument("--chat-id", default=os.environ.get("TELEGRAM_CHAT_ID", ""), help="Target Telegram chat ID")
+    parser.add_argument(
+        "--api-base",
+        default=os.environ.get("TELEGRAM_API_BASE", DEFAULT_API_BASE),
+        help="Bot API base URL (default: https://api.telegram.org; set local server URL for up to 2 GB)",
+    )
     parser.add_argument("--caption", default="", help="Optional caption text")
     parser.add_argument("--thumb", type=Path, default=None, help="Optional JPEG thumbnail path")
     parser.add_argument("--document", action="store_true", help="Send as document instead of streaming video")
@@ -62,20 +69,36 @@ def main() -> int:
         print(f"Error: video file not found: {args.video}", file=sys.stderr)
         return 1
 
+    api_base = args.api_base.rstrip("/")
+    is_local_api = api_base != DEFAULT_API_BASE
+    max_bytes = MAX_LOCAL_API_BYTES if is_local_api else MAX_STANDARD_API_BYTES
+    limit_label = "2000 MB (Local Bot API)" if is_local_api else "50 MB (standard api.telegram.org)"
+
     size_bytes = args.video.stat().st_size
     size_mb = size_bytes / (1024 * 1024)
     meta = probe_video(args.video)
 
-    if size_bytes > MAX_BOT_API_BYTES:
+    if size_bytes > max_bytes:
         print(
-            f"Error: {args.video.name} is {size_mb:.2f} MB, which exceeds the 50 MB Telegram Bot API limit. "
-            "Compress a delivery copy first (see SKILL.md).",
+            f"Error: {args.video.name} is {size_mb:.2f} MB, which exceeds the {limit_label} limit. "
+            "Use a Local Bot API Server (TELEGRAM_API_BASE) for files up to 2 GB, or compress a delivery copy.",
             file=sys.stderr,
         )
         return 2
 
     if args.dry_run:
-        print(json.dumps({"dry_run": True, "file": args.video.name, "size_mb": round(size_mb, 2), **meta}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "file": args.video.name,
+                    "size_mb": round(size_mb, 2),
+                    "api_mode": "local_2gb" if is_local_api else "standard_50mb",
+                    **meta,
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TG_BOT_TOKEN")
@@ -89,7 +112,7 @@ def main() -> int:
 
     method = "sendDocument" if args.document else "sendVideo"
     field = "document" if args.document else "video"
-    url = f"https://api.telegram.org/bot{token}/{method}"
+    url = f"{api_base}/bot{token}/{method}"
 
     curl_cmd = [
         "curl",

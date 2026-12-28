@@ -140,4 +140,4 @@ Confirm:
 
 ## 7. Next Step — Deliver via Telegram Bot
 
-Once `final/master_1080p.mp4` passes verification, send it directly to the user using the `telegram-video-delivery` skill (handles `ffprobe` metadata, streaming preview, and the 50 MB Bot API size limit).
+Once `final/master_1080p.mp4` passes verification, send it directly to the user using the `telegram-video-delivery` skill (handles `ffprobe` metadata, streaming preview, and both the 50 MB cloud API limit and **2 GB Local Bot API Server** mode).
