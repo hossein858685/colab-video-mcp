@@ -1,0 +1,139 @@
+---
+name: final-render-mastering
+description: Normalize, stitch, color-match, sync to audio, loudness-master (-14 LUFS), and export the final video using ffmpeg. Use as the final stage after all individual clips pass QA in video-continuity-and-assembly.
+---
+
+# Final Render & Mastering (`ffmpeg`)
+
+Combine individually generated 480p `16 fps` Wan 2.1 clips with the master audio track into a single cohesive, broadcast-ready **1080p MP4**.
+
+## 1. Normalize Every Clip First (Prevent Concat Failures)
+
+Never blindly concat raw AI clips—minor mismatches in timebase, pixel format, or SAR cause frozen frames or audio drift. Normalize each passing clip to identical specs (`30 fps`, `yuv420p`, exact target resolution, exact trimmed slot duration):
+
+Example for **9:16 Vertical (1080×1920)** (for **16:9**, swap to `1920:1080`):
+
+```bash
+mkdir -p normalized
+
+# Example: trim shot_01 to exact 2.40s slot and upscale cleanly with Lanczos
+ffmpeg -hide_banner -y -i clips/shot_01_v1.mp4 \
+  -t 2.40 \
+  -vf "fps=30,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1" \
+  -an -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p \
+  normalized/shot_01.mp4
+```
+
+- Trim any shaky first/last frames using `-ss <offset>` before `-t <duration>` when needed.
+- For ultra-smooth motion on slow shots, optionally replace `fps=30` with motion interpolation (note: slower on CPU): `minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1`.
+
+## 2. Stitch Clips Together
+
+### Option A — Clean Hard Cuts (Fastest & Default)
+
+Create `concat_list.txt`:
+
+```text
+file 'normalized/shot_01.mp4'
+file 'normalized/shot_02.mp4'
+file 'normalized/shot_03.mp4'
+```
+
+Concat losslessly (or move directly into the unified grading pass below):
+
+```bash
+ffmpeg -hide_banner -y -f concat -safe 0 -i concat_list.txt \
+  -c:v copy normalized/stitched_raw.mp4
+```
+
+### Option B — Timed Crossfades (`xfade`)
+
+For a `0.30s` crossfade between two clips where clip 1 is `2.70s` (including its `0.30s` tail pad), set `offset = 2.70 - 0.30 = 2.40`:
+
+```bash
+ffmpeg -hide_banner -y \
+  -i normalized/shot_01.mp4 -i normalized/shot_02.mp4 \
+  -filter_complex "[0:v][1:v]xfade=transition=fade:duration=0.30:offset=2.40,format=yuv420p[v]" \
+  -map "[v]" -c:v libx264 -crf 16 -preset medium normalized/stitched_raw.mp4
+```
+
+Chain additional inputs identically: `offset_k = sum(previous_clip_durations) - k * fade_duration`.
+
+## 3. Unified Look & Cohesion Pass (Crucial!)
+
+A light unified finishing pass glues separate AI generations into **one camera / one film stock**:
+
+- Slight contrast & saturation unification (`eq`)
+- Very subtle fine film grain (`noise=alls=4:allf=t+u`) — masks mild upscale softness and hides tiny AI compression differences
+- Gentle unsharp mask (`unsharp=5:5:0.45:5:5:0.0`) after Lanczos upscale
+- Optional subtle vignette (`vignette=PI/6`) for dark-cinematic styles
+
+```bash
+ffmpeg -hide_banner -y -i normalized/stitched_raw.mp4 \
+  -vf "eq=contrast=1.04:saturation=0.96,unsharp=5:5:0.45:5:5:0.0,noise=alls=4:allf=t+u,vignette=PI/6" \
+  -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p \
+  normalized/graded_master.mp4
+```
+
+## 4. Audio Mastering (`-14 LUFS`, Social-Ready)
+
+### Single Track (Voiceover or Music Only)
+
+```bash
+ffmpeg -hide_banner -y -i audio/master_audio.mp3 \
+  -af "loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.15" \
+  -ar 48000 -ac 2 -c:a aac -b:a 192k \
+  normalized/audio_master.m4a
+```
+
+### Voiceover + Background Music (Auto-Ducking)
+
+Duck music cleanly under narration so speech stays crystal clear:
+
+```bash
+ffmpeg -hide_banner -y -i audio/voiceover.mp3 -i audio/bgm.mp3 \
+  -filter_complex "\
+    [1:a]volume=0.22[bgm];\
+    [bgm][0:a]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[ducked];\
+    [0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2,\
+    loudnorm=I=-14:TP=-1.5:LRA=11[out]" \
+  -map "[out]" -ar 48000 -ac 2 -c:a aac -b:a 192k \
+  normalized/audio_master.m4a
+```
+
+## 5. Final Mux & Platform Export
+
+Lock final video cleanly to the mastered audio with fast-start streaming metadata:
+
+```bash
+ffmpeg -hide_banner -y \
+  -i normalized/graded_master.mp4 \
+  -i normalized/audio_master.m4a \
+  -map 0:v:0 -map 1:a:0 \
+  -c:v libx264 -profile:v high -level 4.1 -crf 18 -preset slow -pix_fmt yuv420p \
+  -c:a copy \
+  -shortest -movflags +faststart \
+  final/master_1080p.mp4
+```
+
+| Platform Preset | Resolution | FPS | Loudness | Bitrate / CRF |
+| :--- | :---: | :---: | :---: | :--- |
+| Instagram Reels / Shorts / TikTok | `1080×1920` (9:16) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18 |
+| YouTube Landscape | `1920×1080` (16:9) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18 |
+
+## 6. Final Verification Gate
+
+Before delivering `final/master_1080p.mp4`, run `ffprobe` and verify:
+
+```bash
+ffprobe -v error \
+  -show_entries format=duration,size \
+  -show_entries stream=codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels \
+  -of default=noprint_wrappers=1 final/master_1080p.mp4
+```
+
+Confirm:
+- Video codec is `h264`, pixel format is `yuv420p`, exact target resolution & `30/1` fps.
+- Audio codec is `aac`, `48000` Hz, `2` channels.
+- Final duration matches `total_audio_sec` (within `±0.1s`).
+- Extract 3 spot-check frames (start, middle, end) and confirm no black frames, stretched aspect ratio, or awkward cuts.
