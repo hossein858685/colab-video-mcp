@@ -34,23 +34,24 @@ Describe **one frozen photograph**—zero motion verbs (`walking`, `zooming`, `f
 
 ## Stage B — Image-to-Video (I2V) Motion Prompt (Motion Only)
 
-The first frame **already defines** the subject, colors, outfit, and scenery. Do **not** re-describe the entire painting—wasting tokens on static appearance causes flicker and identity drift. Focus on **what changes over time** in `30–65` concise words.
+The first frame **already defines** the subject, colors, outfit, and scenery. Do **not** re-describe the entire painting—wasting tokens on static appearance causes flicker and identity drift. Keep pure motion prompts tight at **`20–50` words** (minimal quality tags).
 
-### Formula
+### Formula (Trajectory + Directional Lock)
 
 ```text
-[Primary Subject Action (1 clear verb, physically realistic)],
+[Start Pose/State] → [Primary Motion Path (1 clear verb + speed)] → [End State],
 [Secondary Environmental Motion (hair, fabric, dust, smoke, water, flames)],
-[Single Camera Move (1 move only + speed: slow/gentle/steady)],
-[Lighting/Atmosphere Change if any],
-[End-State Settling / Mood]
+[Single Camera Move (1 move only + speed)],
+[Directional / Lighting Constraint if needed]
 ```
+
+*Example directional lock:* `"Character remains facing right throughout; no full body rotation; maintain consistent warm light from upper left."`
 
 ### Examples
 
 | Weak I2V Prompt (Avoid) | Strong I2V Prompt (Use) |
 | :--- | :--- |
-| "A cinematic epic dark man standing in ancient desert wearing red cloak with golden sunlight, he turns and runs and camera zooms fast and spins around him." | "Slow, steady push-in on the cloaked figure as he gently turns his head toward the horizon. Wind ripples the heavy fabric and sweeps fine dust across the foreground. Shadows lengthen softly as the camera settles on his profile." |
+| "A cinematic epic dark man standing in ancient desert wearing red cloak with golden sunlight, he turns and runs and camera zooms fast and spins around him." | "Slow, steady push-in. He gently turns his head toward the horizon while remaining in profile. Wind ripples the heavy cloak and sweeps dust rightward. Warm side light stays consistent." |
 | "Beautiful 4k woman smiling in coffee shop, cinematic lighting, steam, realistic skin, ultra detailed." | "Locked tripod shot. She slowly raises the warm ceramic cup, pauses with a calm half-smile, and blinks naturally. Delicate wisps of steam curl upward through the sunlit window rays." |
 
 ---
@@ -97,3 +98,7 @@ blurry, low quality, distorted anatomy, deformed hands, extra fingers, warped fa
 | Flickering brightness / neon tint | Over-stacked quality buzzwords (`HDR, 8k, masterpiece, ultra...`) | Remove buzzwords; describe real lighting (`soft tungsten key light, deep matte shadows`) |
 | Frozen / almost no movement | Prompt reads purely static | Add a concrete visible verb + secondary motion (`wind sweeps dust`, `smoke curls upward`) |
 | Weird gibberish text appears | Prompt mentions signs, banners, books, or screens | Remove text-bearing nouns or explicitly add `blank unlettered surface` + `text, letters` in negative |
+
+## Sources
+- **Official:** ComfyUI Wan 2.1 / 2.2 workflow specs (`docs.comfy.org`, `832×480` / `480×832`, `4n+1` frames, `shift=8.0`).
+- **Empirical:** Motion trajectory & directional locks (`zysilm-ai/ai-video-producer-skill`), concise 20–50 word I2V prompt guidance (`MCKRUZ/ComfyUI-Expert`), source-separation convention (`artokun/comfyui-mcp`).

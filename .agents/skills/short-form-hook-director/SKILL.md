@@ -11,14 +11,20 @@ A technically clean AI render still fails if viewers swipe away in the first 2 s
 
 The viewer decides whether to stay or scroll inside **1.5–3.0 seconds**. Avoid slow black fades, greetings, or "In this video...".
 
-Always design **3 hook variants** before locking the opening shot, choosing from proven formats:
+Always generate **3 hook variants** under **12 words** each before locking the opening shot, using the **Stop-Scroll + Retention pairing rule**:
 
-| Hook Type | Pattern | Example Opening |
-| :--- | :--- | :--- |
-| **Pattern Interrupt** | Break expected visual or audio rhythm in frame 1 | Sudden close-up + sub-bass hit + bold statement |
-| **Curiosity Gap** | Open an unanswered loop that pays off at the end | "This single mistake ruined an entire empire..." |
-| **Contrarian Frame** | Challenge a familiar belief calmly and sharply | "Everyone thinks X happened—the archive says otherwise." |
-| **Specific Outcome** | Promise a concrete, verifiable visual reveal | "Watch how a 480p AI clip becomes a 1080p film in 4 steps." |
+1. **1 Stop-Scroll trigger** (`Contrarian`, `Negation`, `Specificity`, `Question`, `Authority`) — freezes the thumb.
+2. **1 Retention trigger** (`Curiosity`, `Story`, `Confession`, `Emotional`, `Listicle`) — holds past second 3.
+3. **1 Free pick** — best platform-native angle (Reels/Shorts/TikTok).
+
+Read [`references/hook-formulas.md`](references/hook-formulas.md) for all **30 bilingual EN/FA fill-in-the-blank formulas** across the 10 psychology triggers.
+
+| Quick Category | Core Pattern |
+| :--- | :--- |
+| **Pattern Interrupt / Contrarian** | Challenge a familiar belief calmly and sharply in frame 1 |
+| **Negation / Myth Buster** | Warn against a common mistake before showing the fix |
+| **Specificity & Proof** | Lead with concrete numbers or side-by-side transformation |
+| **Curiosity Gap / Story** | Open an unanswered loop or turning point paid off at the end |
 
 **Dual-Channel Alignment:** Most short-form viewers start **sound-off**. Pair the **spoken audio hook** with an **aligned on-screen text hook** in the first 2 seconds—never mismatch them.
 

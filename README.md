@@ -65,19 +65,31 @@
 
 | ترتیب | مهارت | کاربرد |
 | :---: | :--- | :--- |
-| ۱ | [`short-form-hook-director`](.agents/skills/short-form-hook-director/SKILL.md) | طراحی قلاب ۳ ثانیه اول (Hook)، ساختار بیت‌ها، نرخ کلمات نریشن (`۲–۳ کلمه/ثانیه`) و مناطق امن عمودی 9:16 |
+| ۱ | [`short-form-hook-director`](.agents/skills/short-form-hook-director/SKILL.md) | طراحی قلاب ۳ ثانیه اول با ۱۰ محرک روانشناختی، قاعده Stop-Scroll + Retention و کتابخانه ۳۰ فرمول EN/FA در [`references/hook-formulas.md`](.agents/skills/short-form-hook-director/references/hook-formulas.md) |
 | ۲ | [`reference-style-analyzer`](.agents/skills/reference-style-analyzer/SKILL.md) | آنالیز ویدیو و تصاویر رفرنس و استخراج `style_bible.md` (پالت رنگ، نور، لنز، ریتم تدوین و حرکت دوربین) |
 | ۳ | [`audio-to-shotlist`](.agents/skills/audio-to-shotlist/SKILL.md) | آنالیز صدا (`--mode auto\|silence\|music` و `--highpass 80`)، محاسبه مدت شات و فریم‌های مجاز Wan (`4n + 1`) + اسکریپت `analyze_audio.py` |
-| ۴ | [`first-frame-and-i2v-prompts`](.agents/skills/first-frame-and-i2v-prompts/SKILL.md) | پرامپت تصویر فریم اول (Stage A)، حرکت I2V (Stage B)، نسخه T2V (Stage C) و کنترل دوربین در Wan |
-| ۵ | [`colab-video-operator`](.agents/skills/colab-video-operator/SKILL.md) | اجرای امن روی Colab T4 (`sm_75`)، DynamicVRAM، نکته `SageAttention`، `EasyCache`، پروفایل Wan 2.2 و امنیت تانل/MCP |
-| ۶ | [`video-continuity-and-assembly`](.agents/skills/video-continuity-and-assembly/SKILL.md) | ساخت تکه‌تکه و یکپارچه ویدیو، حفظ پیوستگی، هشدار افت کیفیت در زنجیره‌سازی طولانی و چک‌لیست QA |
-| ۷ | [`sound-design-and-sfx`](.agents/skills/sound-design-and-sfx/SKILL.md) | طراحی صدا، لایه‌بندی آمبیانس، افکت‌های whoosh/riser/impact و ادیت J-cut/L-cut با `ffmpeg` |
-| ۸ | [`captions-and-rtl-subtitles`](.agents/skills/captions-and-rtl-subtitles/SKILL.md) | زیرنویس حرفه‌ای و کارائوکه (ASS) در منطقه امن 9:16 با پشتیبانی صحیح فارسی RTL و فونت `Vazirmatn` |
-| ۹ | [`final-render-mastering`](.agents/skills/final-render-mastering/SKILL.md) | نرمال‌سازی، اتصال کلیپ‌ها، گرید و گرین یکپارچه، **Two-Pass `loudnorm` (`-14 LUFS`)** و اشاره به RIFE/SeedVR2 |
+| ۴ | [`first-frame-and-i2v-prompts`](.agents/skills/first-frame-and-i2v-prompts/SKILL.md) | پرامپت فریم اول (Stage A)، مسیر حرکت کوتاه ۲۰–۵۰ کلمه‌ای I2V با قفل جهت (Stage B) و نسخه T2V (Stage C) |
+| ۵ | [`colab-video-operator`](.agents/skills/colab-video-operator/SKILL.md) | اجرای امن روی Colab T4 (`sm_75`)، DynamicVRAM، بازیابی صف (`/interrupt`/`/free`)، خطاهای ساختاریافته و امنیت تانل/MCP |
+| ۶ | [`video-continuity-and-assembly`](.agents/skills/video-continuity-and-assembly/SKILL.md) | معماری Scene/Segment، منع `extracted` برای صحنه‌های کاراکتر، Contact Sheet و چک‌لیست QA |
+| ۷ | [`sound-design-and-sfx`](.agents/skills/sound-design-and-sfx/SKILL.md) | ساخت افکت بدون کپی‌رایت با `make_sfx.py`، تراز اوج (`peak_offset_ms`)، کالیبراسیون صدا و J/L-cut |
+| ۸ | [`captions-and-rtl-subtitles`](.agents/skills/captions-and-rtl-subtitles/SKILL.md) | استاندارد خوانایی موبایل (`≤17 cps`)، اعتبارسنج `check_captions.py`، فارسی RTL و fallback بدون `libass` |
+| ۹ | [`final-render-mastering`](.agents/skills/final-render-mastering/SKILL.md) | نرمال‌سازی، Two-Pass `loudnorm` (`-14 LUFS`) و گیت QA خودکار + Contact Sheet ۴×۳ با `qa_video.py` |
 | ۱۰ | [`telegram-video-delivery`](.agents/skills/telegram-video-delivery/SKILL.md) | ارسال خروجی نهایی از طریق ربات تلگرام (تا ۵۰ MB روی `api.telegram.org` و تا **۲ گیگابایت** با Local Bot API Server؛ توکن مخفی از طریق stdin) |
 
-### مثال اسکریپت آنالیز صدا
+### ۵ اسکریپت آماده (بدون نیاز به پکیج اضافه و بدون API Key)
 ```bash
-python3 .agents/skills/audio-to-shotlist/scripts/analyze_audio.py path/to/audio.mp3 \
-  --mode auto --aspect 9:16 --output shotlist_draft.json
+# ۱) تبدیل صدا به شات‌لیست Wan (4n+1)
+python3 .agents/skills/audio-to-shotlist/scripts/analyze_audio.py audio.mp3 --mode auto --aspect 9:16 --output shotlist.json
+
+# ۲) ساخت افکت‌های صوتی بدون کپی‌رایت + sfx-manifest.json (peak_offset_ms)
+python3 .agents/skills/sound-design-and-sfx/scripts/make_sfx.py all --out-dir sfx
+
+# ۳) بررسی خوانایی و RTL زیرنویس قبل از سوزاندن
+python3 .agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py captions.ass --fps 30
+
+# ۴) گیت QA نهایی (فریم سیاه/منجمد/سکوت، LUFS/dBTP و Contact Sheet 4x3)
+python3 .agents/skills/final-render-mastering/scripts/qa_video.py final/master_1080p.mp4 --contact-sheet final/qa_grid.jpg
+
+# ۵) ارسال امن ویدیوی نهایی با ربات تلگرام
+python3 .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py final/master_1080p.mp4 --auto-thumb
 ```

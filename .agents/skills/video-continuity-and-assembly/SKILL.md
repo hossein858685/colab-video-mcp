@@ -17,27 +17,42 @@ The difference between a "random AI clip montage" and a **professional cohesive 
    - `Wide` (context) → `Medium` (action) → `Close-Up` (emotion/detail) → `Wide/Insert` (reset).
 6. **Luminance & Color Continuity:** Watch for sudden exposure or temperature jumps (e.g., cold blue shadow clip straight into warm orange clip) unless motivated by the story or audio drop. Plan a unified grading pass in `final-render-mastering`.
 
-## 2. Chunk-by-Chunk Generation Workflow
+## 2. Scene / Segment Hierarchy & Keyframe Rules
+
+Separate **Scenes** (continuous narrative/camera setup units) from **Segments** (3–5s technical Wan chunks within a scene):
+
+- `cut` → Camera angle or location changes → **Generated** new first frame (or fresh T2V clip).
+- `continuous` → Exact same shot continues → **See CRITICAL rule below!**
+- `fade` / `dissolve` → Time skip or emotional bridge → **Generated** new first frame.
+
+> **CRITICAL — Character Scenes & `extracted` Keyframes:** If **ANY part of a character** is visible (face, hands, clothing, silhouette), **do NOT chain via `extracted` last-frame images**. Repeated extraction loses identity anchoring and causes costume/color drift. Re-generate a fresh keyframe anchored to the locked character reference/prompt instead.
+
+| Scene Type | Transition | Keyframe Strategy | Why |
+| :--- | :--- | :--- | :--- |
+| Landscape / object only (no characters) | `continuous` | `extracted` (max 4–6 hops) | Preserves framing/atmosphere smoothly |
+| Character visible (even hands/clothes) | `continuous` | `generated` (re-anchored) | Prevents identity & wardrobe drift |
+| Any scene | `cut` / `fade` / `dissolve` | `generated` (fresh) | Peak sharpness, zero VAE decay |
+
+## 3. Chunk-by-Chunk Generation Workflow
 
 1. **Generate `shot_01` first** as the visual anchor for the entire video. Verify it matches `style_bible.md` before spending GPU time on later shots.
-2. **Record the winning seed** if the lighting, grain, and color response feel ideal—use nearby seeds or keep sampler/CFG settings identical for sibling shots.
-3. **Same-Scene Continuation (I2V Last-Frame Chaining):** When `shot_N+1` continues the exact same scene and camera setup after `shot_N`:
+2. **Record the winning seed** if the lighting, grain, and color response feel ideal—keep sampler/CFG settings identical for sibling shots.
+3. **Landscape-Only Last-Frame Extraction (when safe):**
    ```bash
    ffmpeg -hide_banner -loglevel error -sseof -0.1 \
      -i clips/shot_02_v1.mp4 -frames:v 1 -q:v 2 frames/shot_03_first.png
    ```
-   Feed `frames/shot_03_first.png` as the first frame of `shot_03` so position, lighting, and costume match seamlessly. Inspect the extracted PNG first to make sure Wan did not emit a soft/blank trailing frame.
-   - **Avoid long chains:** Repeated I2V last-frame chaining accumulates slight VAE encode/decode noise and color drift after **4–6 hops**. For multi-scene reels, prefer fresh shots/angles from the locked Style Bible so every shot starts at peak clarity.
-4. **Scene Change Cuts:** When moving to a new location or camera angle, generate a fresh Stage A first frame (or fresh T2V clip) keeping the locked **Global Style Prefix**.
+   Inspect the extracted PNG first to make sure Wan did not emit a soft/blank trailing frame.
+4. **Contact-Sheet Visual QA:** Generate a single `4×3` tiled overview via `qa_video.py --no-audio --contact-sheet qa_grid.jpg` (from `final-render-mastering`) to spot exposure/color/style mismatches across the entire reel in one glance.
 
-## 3. Transition Strategy (Do Not Overuse Effects)
+## 4. Transition Strategy (Do Not Overuse Effects)
 
 - **Hard Cut (`cut`):** Default for ~80–90% of professional cuts—especially on narration clauses, action hits, and drum transients.
 - **Short Cross-Dissolve (`0.25s – 0.45s`):** Use only for time skips, soft emotional shifts, or dreamy atmospheric sequences.
 - **Match-on-Action / Motion Cut:** End `shot_N` mid-motion (e.g., dust sweeping right) and start `shot_N+1` continuing that same directional momentum.
 - **Avoid:** Cheesy spinning wipes, glitch flashes on calm narration, or inconsistent transition durations.
 
-## 4. Per-Clip QA Scorecard (Run Before Final Render)
+## 5. Per-Clip QA Scorecard (Run Before Final Render)
 
 Inspect each generated clip (`shot_XX_v1.mp4`) and mark **PASS** or **RE-ROLL**:
 

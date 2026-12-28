@@ -26,3 +26,13 @@ When producing a multi-shot video from start to finish, follow these skills in o
 - **DynamicVRAM note:** `--lowvram` is inert when DynamicVRAM is active; `run.ipynb` uses `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` and `--vram-headroom 1.0`.
 - **Safe envelope:** `480×832` (9:16) or `832×480` (16:9), `16 fps`, max `81` frames (`~5.0s`, always `4n + 1`).
 - **Security:** `trycloudflare.com` URLs are unauthenticated and public; keep ComfyUI bound to `127.0.0.1` and never pass secrets in ComfyUI launch args.
+
+## Approval Mode & Bundled Scripts
+
+- **Approval Mode:** Default to **Manual** (show `shotlist.json`, prompts, and `style_bible.md` before queuing GPU renders). Switch to **Automatic** only when the user explicitly asks for end-to-end unattended execution.
+- **Bundled stdlib/ffmpeg scripts:**
+  - `.agents/skills/audio-to-shotlist/scripts/analyze_audio.py` — Pause/beat shot list planner (`4n + 1`).
+  - `.agents/skills/sound-design-and-sfx/scripts/make_sfx.py` — License-free SFX WAV synthesizer + `sfx-manifest.json` peak offsets.
+  - `.agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py` — ASS/SRT CPS, duration, gap, safe-zone, and RTL bidi validator.
+  - `.agents/skills/final-render-mastering/scripts/qa_video.py` — `ffprobe`, `blackdetect`, `freezedetect`, `silencedetect`, `ebur128`, and `4×3` contact sheet.
+  - `.agents/skills/telegram-video-delivery/scripts/send_telegram_video.py` — Safe `curl --config -` Bot API delivery (`50 MB` cloud / `2 GB` Local API).

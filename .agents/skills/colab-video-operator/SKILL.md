@@ -73,15 +73,25 @@ Colab_Video_Outputs/<project_slug>/
     └── master_1080p.mp4
 ```
 
-## 6. Failure Recovery Playbook
+## 6. Failure Recovery & Structured Error Playbook
 
-- **ComfyUI hangs / fails at startup:** Inspect `/content/comfyui.log` and `/content/cloudflared.log` (logs write to disk so pipes never deadlock).
-- **Tunnel URL expired / 502:** Restart Cell 3 and update `COMFYUI_URL` / `COMFY_LOCAL_URL`.
+Classify failures into 4 buckets (**Server**, **Workflow**, **Performance**, **Quality**) and handle deterministically:
+
+- **`SERVER_UNAVAILABLE` / 502 / Connection refused:** Fail fast (do not guess ports or scan disks). Restart Cell 3 and update `COMFYUI_URL` + `COMFY_LOCAL_URL`. Inspect `/content/comfyui.log` and `/content/cloudflared.log`.
+- **`WORKFLOW_NOT_API_FORMAT`:** ComfyUI UI exports (`{nodes, links}`) cannot be POSTed to `/prompt`. Use the API-format templates in `workflows/` (or ComfyUI *Save (API)* with Dev mode enabled).
+- **`NODE_NOT_FOUND` / `MODEL_MISSING`:** Check `/object_info` via MCP; verify `workflows/README.md` pairing (`wan_2.1_vae` vs `wan2.2_vae`) and confirm `MODEL_PROFILE` matches the workflow JSON.
+- **`Expected scalar type BFloat16 but found Float` (Turing T4):** Precision mismatch because T4 lacks native BF16. Ensure FP16/GGUF weights are paired properly or test launching with `--force-fp16`.
+- **Stuck / hung queue (HTTP API recovery):**
+  - Check queue: `GET $COMFYUI_URL/queue`
+  - Cancel active job: `POST $COMFYUI_URL/interrupt`
+  - Unload models & clear VRAM: `POST $COMFYUI_URL/free` with JSON `{"unload_models": true, "free_memory": true}`
+  - Inspect job verdict: `GET $COMFYUI_URL/history/<prompt_id>`
 - **CUDA Out of Memory (OOM):**
   1. Reduce frame count one step (`81 → 65` or `65 → 49`).
   2. Increase `--vram-headroom` (e.g., `1.5–2.0`) or toggle `FORCE_LEGACY_LOWVRAM=True`.
   3. Switch `TEXT_ENCODER=gguf_q4` if system RAM spikes.
-- **Wrong model/node error:** Verify `workflows/README.md` VAE pairing (`wan_2.1_vae` vs `wan2.2_vae`) and confirm `MODEL_PROFILE` matches the workflow JSON.
+
+*(Error taxonomy & HTTP recovery patterns inspired by `MCKRUZ/ComfyUI-Expert` and `MieMieeeee/comfyui-agent-skill`.)*
 
 ## 7. Recommended End-to-End Skill Order
 

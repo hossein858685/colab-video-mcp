@@ -136,23 +136,26 @@ ffmpeg -hide_banner -y \
 | Instagram Reels / Shorts / TikTok | `1080×1920` (9:16) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18 |
 | YouTube Landscape | `1920×1080` (16:9) | `30` | `-14 LUFS`, `-1.5 dBTP` | H.264 High, CRF 18 |
 
-## 6. Final Verification Gate
+## 6. Final Verification Gate (`qa_video.py`)
 
-Before delivering `final/master_1080p.mp4`, run `ffprobe` and verify:
+Run the bundled automated QA script before delivering `final/master_1080p.mp4`:
 
 ```bash
-ffprobe -v error \
-  -show_entries format=duration,size \
-  -show_entries stream=codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels \
-  -of default=noprint_wrappers=1 final/master_1080p.mp4
+python3 .agents/skills/final-render-mastering/scripts/qa_video.py \
+  final/master_1080p.mp4 \
+  --target-lufs -14 \
+  --max-tp -1.0 \
+  --contact-sheet final/qa_contact_sheet.jpg
 ```
 
-Confirm:
-- Video codec is `h264`, pixel format is `yuv420p`, exact target resolution & `30/1` fps.
-- Audio codec is `aac`, `48000` Hz, `2` channels.
-- Final duration matches `total_audio_sec` (within `±0.1s`).
-- Extract 3 spot-check frames (start, middle, end) and confirm no black frames, stretched aspect ratio, or awkward cuts.
+It verifies:
+- Video `yuv420p` compatibility, exact resolution/FPS, and audio `48000 Hz`.
+- Zero unintended **black spans** (`blackdetect`), **frozen frames** (`freezedetect`), or **dead silence** ≥ 1.0s (`silencedetect`).
+- Integrated loudness within **`-14 ± 0.5 LUFS`** and true peak **`≤ -1.0 dBTP`** (with `0.05 dB` encoder slack).
+- Exports a single **`4×3` (12-moment) contact sheet** (`final/qa_contact_sheet.jpg`) to spot bad cuts, aspect distortion, or caption clipping in one glance.
+
+*(Optional companion: for one-shot ad-hoc editing/inspection outside this pipeline, `kajisho5/ffmpeg-skill` provides `check --content`, `look --strip`, and `prove`.)*
 
 ## 7. Next Step — Deliver via Telegram Bot
 
-Once `final/master_1080p.mp4` passes verification, send it directly to the user using the `telegram-video-delivery` skill (handles `ffprobe` metadata, streaming preview, and both the 50 MB cloud API limit and **2 GB Local Bot API Server** mode).
+Once `qa_video.py` exits `0` and `final/qa_contact_sheet.jpg` looks clean, send `final/master_1080p.mp4` using `telegram-video-delivery` (handles `ffprobe` metadata, stdin token hiding, streaming preview, and both 50 MB cloud and **2 GB Local Bot API Server** modes).

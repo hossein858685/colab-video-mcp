@@ -66,3 +66,29 @@ jobs:
                   ast.parse(src, filename=f"run.ipynb:cell_{i}")
                   print(f"NB CELL {i} OK")
           PY
+
+      - name: Smoke-test bundled skill scripts
+        run: |
+          TMPD=$(mktemp -d)
+          python3 -B .agents/skills/sound-design-and-sfx/scripts/make_sfx.py whoosh riser bass-hit --out-dir "$TMPD/sfx"
+          python3 -B -c "
+          import json, pathlib
+          m = json.loads(pathlib.Path('$TMPD/sfx/sfx-manifest.json').read_text())
+          assert set(m) == {'whoosh', 'riser', 'bass-hit'}
+          assert m['riser']['peak_offset_ms'] > 1000, f'Expected late peak for riser: {m[\"riser\"]}'
+          print('SFX MANIFEST OK:', m['riser']['peak_offset_ms'], 'ms')
+          "
+          cat > "$TMPD/ok.srt" <<'EOF'
+          1
+          00:00:00,000 --> 00:00:02,500
+          این یک تست زیرنویس تمیز است
+
+          2
+          00:00:02,700 --> 00:00:05,200
+          فاصله استاندارد و خوانایی خوب
+          EOF
+          python3 -B .agents/skills/captions-and-rtl-subtitles/scripts/check_captions.py "$TMPD/ok.srt" --strict
+          python3 -B .agents/skills/audio-to-shotlist/scripts/analyze_audio.py --help > /dev/null
+          python3 -B .agents/skills/final-render-mastering/scripts/qa_video.py --help > /dev/null
+          python3 -B .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py --help > /dev/null
+          rm -rf "$TMPD"
