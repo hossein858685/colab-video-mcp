@@ -13,6 +13,8 @@ Run the bundled helper script to get total duration, speech/pause segments, and 
 
 ```bash
 python3 .agents/skills/audio-to-shotlist/scripts/analyze_audio.py path/to/audio.mp3 \
+  --mode auto \
+  --highpass 80 \
   --noise-db -32 \
   --min-silence 0.25 \
   --output shotlist_draft.json
@@ -20,7 +22,9 @@ python3 .agents/skills/audio-to-shotlist/scripts/analyze_audio.py path/to/audio.
 
 Requirements: `ffmpeg` and `ffprobe` on `PATH` (standard on Linux/Colab).
 
-If the audio is pure music with no speech pauses, detect BPM / energy peaks mentally or with `librosa` (optional) and cut on **bars / strong downbeats** (typically every 2 or 4 beats).
+- `--mode auto` (default) uses speech pause detection (`silencedetect` with `80 Hz` rumble cleanup) and automatically falls back to even beat pacing (`--beat-sec 2.5`) if no pauses exist on tracks longer than 6s (e.g., pure music).
+- Use `--mode music --beat-sec 2.0` to force fast rhythmic cuts for BGM-driven montages.
+- The output JSON includes `sum_target_sec` and `duration_delta_sec` so you can verify exact alignment with `total_audio_sec`.
 
 ## 2. How Many Seconds Should Each Clip Be?
 

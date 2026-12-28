@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Send a rendered video to Telegram via Bot API without exposing the token.
 
-Reads TELEGRAM_BOT_TOKEN (or TG_BOT_TOKEN) and TELEGRAM_CHAT_ID from the
-environment. Uses ffprobe for width/height/duration metadata and curl for
-reliable multipart upload with streaming support.
+Reads TELEGRAM_BOT_TOKEN (or TG_BOT_TOKEN), TELEGRAM_CHAT_ID, and optional
+TELEGRAM_API_BASE from the environment. Passes the bot endpoint URL to curl
+via stdin (--config -) so the token never appears in process listings.
 """
 
 import argparse
@@ -11,7 +11,9 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 MAX_STANDARD_API_BYTES = 50 * 1024 * 1024       # 50 MB on api.telegram.org
 MAX_LOCAL_API_BYTES = 2000 * 1024 * 1024        # 2000 MB (~2 GB) on Local Bot API Server
@@ -49,6 +51,39 @@ def probe_video(video_path: Path) -> dict:
         return {}
 
 
+def extract_thumbnail(video_path: Path, dest_jpg: Path, duration: int | None) -> bool:
+    """Extract a clean JPEG thumbnail frame (max 320px wide) using ffmpeg."""
+    seek_sec = 0.5 if not duration or duration >= 2 else 0.0
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        str(seek_sec),
+        "-i",
+        str(video_path),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(320,iw)':-2",
+        "-q:v",
+        "4",
+        str(dest_jpg),
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        return res.returncode == 0 and dest_jpg.is_file() and dest_jpg.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def escape_curl_config(value: str) -> str:
+    """Escape a value for double-quoted curl --config syntax."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Send a final rendered video via Telegram Bot API.")
     parser.add_argument("video", type=Path, help="Path to the MP4 video file")
@@ -60,6 +95,7 @@ def main() -> int:
     )
     parser.add_argument("--caption", default="", help="Optional caption text")
     parser.add_argument("--thumb", type=Path, default=None, help="Optional JPEG thumbnail path")
+    parser.add_argument("--auto-thumb", action="store_true", help="Auto-generate a JPEG cover frame via ffmpeg")
     parser.add_argument("--document", action="store_true", help="Send as document instead of streaming video")
     parser.add_argument("--silent", action="store_true", help="Disable notification sound")
     parser.add_argument("--dry-run", action="store_true", help="Validate file and metadata without uploading")
@@ -70,7 +106,18 @@ def main() -> int:
         return 1
 
     api_base = args.api_base.rstrip("/")
+    parsed = urlparse(api_base)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        print(f"Error: invalid API base URL: {api_base}", file=sys.stderr)
+        return 1
+
     is_local_api = api_base != DEFAULT_API_BASE
+    if parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        print(
+            f"Warning: using unencrypted http:// to non-loopback host '{parsed.hostname}' sends the bot token in cleartext.",
+            file=sys.stderr,
+        )
+
     max_bytes = MAX_LOCAL_API_BYTES if is_local_api else MAX_STANDARD_API_BYTES
     limit_label = "2000 MB (Local Bot API)" if is_local_api else "50 MB (standard api.telegram.org)"
 
@@ -94,6 +141,7 @@ def main() -> int:
                     "file": args.video.name,
                     "size_mb": round(size_mb, 2),
                     "api_mode": "local_2gb" if is_local_api else "standard_50mb",
+                    "auto_thumb": bool(args.auto_thumb and not args.thumb and not args.document),
                     **meta,
                 },
                 ensure_ascii=False,
@@ -114,40 +162,68 @@ def main() -> int:
     field = "document" if args.document else "video"
     url = f"{api_base}/bot{token}/{method}"
 
-    curl_cmd = [
-        "curl",
-        "-sS",
-        "-X",
-        "POST",
-        url,
-        "-F",
-        f"chat_id={args.chat_id}",
-        "-F",
-        f"{field}=@{args.video}",
-    ]
-
-    if not args.document:
-        curl_cmd += ["-F", "supports_streaming=true"]
-        for key in ("width", "height", "duration"):
-            if key in meta:
-                curl_cmd += ["-F", f"{key}={meta[key]}"]
-
-    if args.caption:
-        curl_cmd += ["-F", f"caption={args.caption}"]
-    if args.thumb and args.thumb.is_file():
-        curl_cmd += ["-F", f"thumbnail=@{args.thumb}"]
-    if args.silent:
-        curl_cmd += ["-F", "disable_notification=true"]
+    temp_thumb_path: Path | None = None
+    thumb_path = args.thumb if (args.thumb and args.thumb.is_file()) else None
 
     try:
-        res = subprocess.run(curl_cmd, capture_output=True, text=True)
-    except FileNotFoundError:
-        print("Error: curl is required but not found on PATH.", file=sys.stderr)
-        return 1
+        if args.auto_thumb and not thumb_path and not args.document:
+            fd, raw_path = tempfile.mkstemp(prefix="tg_thumb_", suffix=".jpg")
+            os.close(fd)
+            candidate = Path(raw_path)
+            if extract_thumbnail(args.video, candidate, meta.get("duration")):
+                temp_thumb_path = candidate
+                thumb_path = candidate
+            else:
+                candidate.unlink(missing_ok=True)
+
+        # Keep URL (which contains the bot token) out of argv / ps listings.
+        curl_config = f'url = "{escape_curl_config(url)}"\n'
+        curl_cmd = [
+            "curl",
+            "-sS",
+            "--config",
+            "-",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "600",
+            "--retry",
+            "2",
+            "--retry-delay",
+            "3",
+            "-X",
+            "POST",
+            "-F",
+            f"chat_id={args.chat_id}",
+            "-F",
+            f"{field}=@{args.video}",
+        ]
+
+        if not args.document:
+            curl_cmd += ["-F", "supports_streaming=true"]
+            for key in ("width", "height", "duration"):
+                if key in meta:
+                    curl_cmd += ["-F", f"{key}={meta[key]}"]
+
+        if args.caption:
+            curl_cmd += ["-F", f"caption={args.caption}"]
+        if thumb_path:
+            curl_cmd += ["-F", f"thumbnail=@{thumb_path}"]
+        if args.silent:
+            curl_cmd += ["-F", "disable_notification=true"]
+
+        try:
+            res = subprocess.run(curl_cmd, input=curl_config, capture_output=True, text=True)
+        except FileNotFoundError:
+            print("Error: curl is required but not found on PATH.", file=sys.stderr)
+            return 1
+    finally:
+        if temp_thumb_path:
+            temp_thumb_path.unlink(missing_ok=True)
 
     if res.returncode != 0:
-        # Never print curl_cmd because it contains the bot token URL.
-        print(f"Error: curl failed with exit code {res.returncode}: {res.stderr.strip()}", file=sys.stderr)
+        safe_err = res.stderr.replace(token, "***REDACTED***").strip()
+        print(f"Error: curl failed with exit code {res.returncode}: {safe_err}", file=sys.stderr)
         return 1
 
     try:
@@ -157,7 +233,7 @@ def main() -> int:
         return 1
 
     if not data.get("ok"):
-        desc = data.get("description", "unknown error")
+        desc = str(data.get("description", "unknown error")).replace(token, "***REDACTED***")
         code = data.get("error_code", "")
         print(f"Error: Telegram API rejected request ({code}): {desc}", file=sys.stderr)
         return 1
@@ -169,6 +245,7 @@ def main() -> int:
         "message_id": msg.get("message_id"),
         "file": args.video.name,
         "size_mb": round(size_mb, 2),
+        "api_mode": "local_2gb" if is_local_api else "standard_50mb",
         **meta,
     }
     print(json.dumps(summary, ensure_ascii=False))

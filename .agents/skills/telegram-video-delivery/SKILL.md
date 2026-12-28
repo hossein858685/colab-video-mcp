@@ -32,16 +32,18 @@ python3 .agents/skills/telegram-video-delivery/scripts/send_telegram_video.py \
 Optional flags:
 - `--chat-id <ID>` — Override `TELEGRAM_CHAT_ID` env var.
 - `--api-base <URL>` — Override `TELEGRAM_API_BASE` (use a Local Bot API Server for uploads up to **2 GB**).
-- `--document` — Send as uncompressed file (`sendDocument`) instead of streaming video (`sendVideo`).
 - `--thumb path/to/cover.jpg` — Attach a custom cover/thumbnail JPEG.
+- `--auto-thumb` — Auto-extract a cover JPEG frame via `ffmpeg` (cleaned up automatically after upload).
+- `--document` — Send as uncompressed file (`sendDocument`) instead of streaming video (`sendVideo`).
 - `--silent` — Send without notification sound.
 - `--dry-run` — Validate file existence, size, limit mode, and `ffprobe` metadata without uploading.
 
 The script automatically:
 1. Probes `width`, `height`, and `duration` with `ffprobe` so Telegram renders the inline player at the exact aspect ratio (e.g., 9:16 vertical).
-2. Passes `supports_streaming=true` for instant playback.
-3. Enforces **50 MB** on standard `api.telegram.org` or **2000 MB (~2 GB)** when `TELEGRAM_API_BASE` / `--api-base` points to a Local Bot API Server.
-4. Prints only the sanitized result (`ok`, `message_id`, file size)—never the bot token.
+2. Passes `supports_streaming=true` for instant playback and hides the bot token URL from process listings (`ps` / `/proc`) using `curl --config -` over `stdin`.
+3. Retries transient network errors (`--connect-timeout 15 --max-time 600 --retry 2`) and warns if plain `http://` is used with a non-loopback server.
+4. Enforces **50 MB** on standard `api.telegram.org` or **2000 MB (~2 GB)** when `TELEGRAM_API_BASE` / `--api-base` points to a Local Bot API Server.
+5. Prints only the sanitized result (`ok`, `message_id`, file size)—never the bot token.
 
 ## 3. Handling Large Files (> 50 MB)
 

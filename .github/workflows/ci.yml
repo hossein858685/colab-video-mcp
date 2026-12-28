@@ -1,0 +1,68 @@
+name: Validate Repository
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shell script syntax
+        run: bash -n setup.sh
+
+      - name: Validate JSON files (notebook and workflows)
+        run: |
+          python3 -m json.tool run.ipynb > /dev/null
+          for f in workflows/*.json; do
+            python3 -m json.tool "$f" > /dev/null
+            echo "JSON OK: $f"
+          done
+
+      - name: Validate Python scripts and workflow node references
+        run: |
+          python3 -B - <<'PY'
+          import ast, json, pathlib, re
+
+          # 1. Python syntax check
+          for py in sorted(pathlib.Path(".agents/skills").rglob("*.py")):
+              ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
+              print("PY OK:", py)
+
+          # 2. Skill frontmatter check
+          skills = sorted(pathlib.Path(".agents/skills").glob("*/SKILL.md"))
+          assert skills, "No SKILL.md files found"
+          for md in skills:
+              text = md.read_text(encoding="utf-8")
+              m = re.match(r"^---\n(.*?)\n---", text, re.S)
+              assert m and "name:" in m.group(1) and "description:" in m.group(1), f"Bad frontmatter: {md}"
+              print("SKILL OK:", md)
+
+          # 3. Workflow graph reference check
+          for wf in sorted(pathlib.Path("workflows").glob("*.json")):
+              data = json.loads(wf.read_text(encoding="utf-8"))
+              for node_id, node in data.items():
+                  assert "class_type" in node and "inputs" in node, f"Invalid node {node_id} in {wf}"
+                  for key, val in node["inputs"].items():
+                      if isinstance(val, list) and len(val) == 2 and isinstance(val[0], str):
+                          assert val[0] in data, f"Broken link {node_id}.{key} -> {val[0]} in {wf}"
+              # Guard against mixing Wan 2.1 VAE with Wan 2.2 TI2V-5B
+              raw = wf.read_text(encoding="utf-8")
+              if "Wan2.2-TI2V-5B" in raw:
+                  assert "wan2.2_vae.safetensors" in raw, f"Wan 2.2 TI2V-5B must use wan2.2_vae.safetensors: {wf}"
+              print("WORKFLOW OK:", wf)
+
+          # 4. Notebook cells compile check
+          nb = json.loads(pathlib.Path("run.ipynb").read_text(encoding="utf-8"))
+          for i, cell in enumerate(nb["cells"], start=1):
+              if cell["cell_type"] == "code":
+                  src = "".join(
+                      line for line in cell["source"]
+                      if not line.lstrip().startswith("!")
+                  )
+                  ast.parse(src, filename=f"run.ipynb:cell_{i}")
+                  print(f"NB CELL {i} OK")
+          PY

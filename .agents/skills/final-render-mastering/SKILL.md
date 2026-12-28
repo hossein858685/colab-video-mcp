@@ -25,7 +25,8 @@ ffmpeg -hide_banner -y -i clips/shot_01_v1.mp4 \
 ```
 
 - Trim any shaky first/last frames using `-ss <offset>` before `-t <duration>` when needed.
-- For ultra-smooth motion on slow shots, optionally replace `fps=30` with motion interpolation (note: slower on CPU): `minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1`.
+- **Better frame interpolation (`16 → 30/32 fps`):** Avoid slow CPU-bound `ffmpeg minterpolate` on long batches. Prefer **RIFE** (`ComfyUI-Frame-Interpolation` or `REAL-Video-Enhancer` with RIFE 4.x) for cleaner, faster optical flow.
+- **Optional AI upscaling:** For hero shots where Lanczos + subtle `unsharp` feels soft, run **SeedVR2 (3B INT8 ~3.4 GB)** or **Real-CUGAN / Real-ESRGAN** per shot before stitching.
 
 ## 2. Stitch Clips Together
 
@@ -75,31 +76,45 @@ ffmpeg -hide_banner -y -i normalized/stitched_raw.mp4 \
   normalized/graded_master.mp4
 ```
 
-## 4. Audio Mastering (`-14 LUFS`, Social-Ready)
+## 4. Audio Mastering — Two-Pass `loudnorm` (`-14 LUFS`)
 
-### Single Track (Voiceover or Music Only)
+> **Why Two-Pass?** Single-pass `loudnorm` operates dynamically and causes audible **volume pumping** on narration/VOD. Two-pass measures the whole track first, then applies `linear=true` constant gain (keeping natural dynamics) — **always pin `-ar 48000`**, because `loudnorm` internally resamples to `192 kHz`.
 
-```bash
-ffmpeg -hide_banner -y -i audio/master_audio.mp3 \
-  -af "loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.15" \
-  -ar 48000 -ac 2 -c:a aac -b:a 192k \
-  normalized/audio_master.m4a
-```
+### Optional Step 4a — Mix Voiceover + Background Music (Auto-Ducking)
 
-### Voiceover + Background Music (Auto-Ducking)
-
-Duck music cleanly under narration so speech stays crystal clear:
+If combining VO + BGM (or feeding `normalized/premix_audio.wav` from `sound-design-and-sfx`), export an uncompressed premix WAV first:
 
 ```bash
 ffmpeg -hide_banner -y -i audio/voiceover.mp3 -i audio/bgm.mp3 \
   -filter_complex "\
     [1:a]volume=0.22[bgm];\
     [bgm][0:a]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[ducked];\
-    [0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2,\
-    loudnorm=I=-14:TP=-1.5:LRA=11[out]" \
-  -map "[out]" -ar 48000 -ac 2 -c:a aac -b:a 192k \
+    [0:a][ducked]amix=inputs=2:duration=first:normalize=0,\
+    alimiter=limit=0.95[out]" \
+  -map "[out]" -ar 48000 -ac 2 \
+  normalized/premix_audio.wav
+```
+
+### Step 4b — Pass 1: Measure Loudness JSON
+
+```bash
+ffmpeg -hide_banner -i normalized/premix_audio.wav \
+  -af "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json" \
+  -f null -
+```
+
+Copy `input_i`, `input_tp`, `input_lra`, `input_thresh`, and `target_offset` from the printed JSON block.
+
+### Step 4c — Pass 2: Apply Linear Normalization (`-ar 48000`)
+
+```bash
+ffmpeg -hide_banner -y -i normalized/premix_audio.wav \
+  -af "loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=<input_i>:measured_TP=<input_tp>:measured_LRA=<input_lra>:measured_thresh=<input_thresh>:offset=<target_offset>:linear=true,afade=t=in:st=0:d=0.10" \
+  -ar 48000 -ac 2 -c:a aac -b:a 192k \
   normalized/audio_master.m4a
 ```
+
+*(Note: if `linear=true` would push true peak over `-1.5 dBTP`, `ffmpeg` automatically falls back to dynamic mode—run a gentle `alimiter` in premix first if needed.)*
 
 ## 5. Final Mux & Platform Export
 

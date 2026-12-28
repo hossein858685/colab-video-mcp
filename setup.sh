@@ -1,55 +1,194 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
-echo "=== 1. نصب پیش‌نیازها و ابزار دانلود سریع ==="
-apt-get update -qq
-apt-get install -y -qq aria2 git wget
+# Configurable via environment variables (also exposed as Colab form fields in run.ipynb)
+MODEL_PROFILE="${MODEL_PROFILE:-wan21_1.3b}"          # wan21_1.3b | wan22_ti2v_5b_gguf | both
+TEXT_ENCODER="${TEXT_ENCODER:-gguf_q5}"               # gguf_q5 | gguf_q4 | fp8
+WAN22_QUANT="${WAN22_QUANT:-Q4_K_M}"                  # Q4_K_M (3.43 GB) | Q6_K (4.21 GB)
+CACHE_MODELS_DRIVE="${CACHE_MODELS_DRIVE:-0}"         # 1 = cache models in Google Drive (copies to local SSD)
+INSTALL_PERSIAN_FONT="${INSTALL_PERSIAN_FONT:-1}"     # 1 = install Vazirmatn TTF for ASS RTL captions
+ALLOW_CPU="${ALLOW_CPU:-0}"                           # 1 = skip GPU fail-fast check (testing only)
 
-echo "=== 2. نصب ComfyUI ==="
-if [ ! -d "/content/ComfyUI" ]; then
-    git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /content/ComfyUI
+COMFY_DIR="/content/ComfyUI"
+DRIVE_CACHE="/content/drive/MyDrive/Colab_Model_Cache"
+REPO_DIR="${REPO_DIR:-/content/repo}"
+
+echo "=== 0. بررسی GPU و محیط اجرا ==="
+if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv,noheader
+else
+    echo "WARNING: No NVIDIA GPU detected."
+    if [ "$ALLOW_CPU" != "1" ]; then
+        echo "لطفاً در کولب از منوی Runtime > Change runtime type گزینه T4 GPU را انتخاب کنید."
+        exit 1
+    fi
 fi
-cd /content/ComfyUI
-pip install -q -r requirements.txt
 
-echo "=== 3. نصب نودهای ضروری (GGUF و VideoHelperSuite برای خروجی MP4) ==="
+echo "پروفایل مدل: $MODEL_PROFILE | تکست‌انکودر: $TEXT_ENCODER | کش درایو: $CACHE_MODELS_DRIVE"
+
+echo "=== 1. نصب پیش‌نیازهای سیستمی (aria2, ffmpeg, unzip, fontconfig) ==="
+apt-get update -qq
+apt-get install -y -qq aria2 git wget ffmpeg unzip fontconfig >/dev/null
+
+# Fast Python installer (uv) while keeping Colab's CUDA PyTorch intact
+if ! command -v uv >/dev/null 2>&1; then
+    pip install -q uv
+fi
+
+pip_fast() {
+    uv pip install --system --quiet "$@"
+}
+
+if [ "$INSTALL_PERSIAN_FONT" = "1" ] && ! fc-list 2>/dev/null | grep -qi "Vazirmatn"; then
+    echo "=== 1b. نصب فونت فارسی Vazirmatn برای زیرنویس RTL ==="
+    mkdir -p /usr/local/share/fonts/vazirmatn
+    TMP_FONT_ZIP="$(mktemp /tmp/vazirmatn.XXXXXX.zip)"
+    if wget -q "https://github.com/rastikerdar/vazirmatn/releases/download/v33.003/vazirmatn-v33.003.zip" -O "$TMP_FONT_ZIP"; then
+        unzip -oq -j "$TMP_FONT_ZIP" "fonts/ttf/*.ttf" -d /usr/local/share/fonts/vazirmatn || true
+        fc-cache -f >/dev/null 2>&1 || true
+        echo "فونت Vazirmatn نصب شد."
+    else
+        echo "WARNING: Failed to download Vazirmatn font; continuing."
+    fi
+    rm -f "$TMP_FONT_ZIP"
+fi
+
+echo "=== 2. نصب یا به‌روزرسانی ComfyUI ==="
+if [ ! -d "$COMFY_DIR" ]; then
+    git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git "$COMFY_DIR"
+fi
+cd "$COMFY_DIR"
+pip_fast -r requirements.txt
+
+# Sanity check that Colab's CUDA PyTorch was not replaced with a CPU build
+python3 - <<'PY'
+import torch
+print(f"PyTorch: {torch.__version__} | CUDA available: {torch.cuda.is_available()}")
+if torch.cuda.is_available():
+    print(f"Device: {torch.cuda.get_device_name(0)} | CC: {torch.cuda.get_device_capability(0)}")
+PY
+
+echo "=== 3. نصب نودهای ضروری (ComfyUI-GGUF و ComfyUI-VideoHelperSuite) ==="
 mkdir -p custom_nodes
 cd custom_nodes
 
 if [ ! -d "ComfyUI-GGUF" ]; then
     git clone --depth 1 https://github.com/city96/ComfyUI-GGUF.git
-    pip install -q -r ComfyUI-GGUF/requirements.txt
+    pip_fast -r ComfyUI-GGUF/requirements.txt
 fi
 
 if [ ! -d "ComfyUI-VideoHelperSuite" ]; then
     git clone --depth 1 https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git
-    pip install -q -r ComfyUI-VideoHelperSuite/requirements.txt
+    pip_fast -r ComfyUI-VideoHelperSuite/requirements.txt
 fi
 
-cd /content/ComfyUI
+cd "$COMFY_DIR"
 
-echo "=== 4. دانلود مدل Wan 2.1 1.3B (بهینه برای 15GB VRAM و 12GB RAM) ==="
-mkdir -p models/diffusion_models models/text_encoders models/vae
+echo "=== 4. دانلود / بازیابی مدل‌ها ==="
+mkdir -p models/diffusion_models models/unet models/text_encoders models/vae models/loras
 
-# مدل اصلی ویدیو (FP16 سبک - حدود 2.8 گیگ)
-aria2c -x 16 -s 16 -k 1M -c \
-  "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors" \
-  -d models/diffusion_models -o wan2.1_t2v_1.3B_fp16.safetensors
+# Idempotent downloader with optional Drive-to-local-SSD caching.
+# Reading weights directly from Google Drive slows inference significantly,
+# so cached files are copied once to /content/ComfyUI/models.
+download_model() {
+    local url="$1"
+    local dest_dir="$2"
+    local filename="$3"
+    local target="${dest_dir}/${filename}"
+    local cache_file="${DRIVE_CACHE}/${dest_dir#models/}/${filename}"
 
-# تکست انکودر فشرده (FP8 برای جلوگیری از کرش رم 12 گیگی کولب)
-aria2c -x 16 -s 16 -k 1M -c \
-  "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors" \
-  -d models/text_encoders -o umt5_xxl_fp8_e4m3fn_scaled.safetensors
+    mkdir -p "$dest_dir"
 
-# فایل VAE
-aria2c -x 16 -s 16 -k 1M -c \
-  "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors" \
-  -d models/vae -o wan_2.1_vae.safetensors
+    if [ -s "$target" ] && [ ! -f "${target}.aria2" ]; then
+        echo "[SKIP] $filename already present ($(du -h "$target" | cut -f1))"
+        return 0
+    fi
 
-echo "=== 5. کپی کردن ورک‌فلوهای اختصاصی شما از ریپو ==="
+    if [ "$CACHE_MODELS_DRIVE" = "1" ] && [ -d "/content/drive/MyDrive" ] && [ -s "$cache_file" ]; then
+        echo "[CACHE] Copying $filename from Google Drive to local SSD..."
+        cp -f "$cache_file" "$target"
+        return 0
+    fi
+
+    echo "[DOWN] Downloading $filename..."
+    aria2c -x 16 -s 16 -k 1M -c --auto-file-renaming=false \
+        --summary-interval=15 --console-log-level=warn \
+        "$url" -d "$dest_dir" -o "$filename"
+
+    if [ "$CACHE_MODELS_DRIVE" = "1" ] && [ -d "/content/drive/MyDrive" ]; then
+        mkdir -p "$(dirname "$cache_file")"
+        if [ ! -s "$cache_file" ]; then
+            echo "[CACHE] Saving $filename to Google Drive cache..."
+            cp -f "$target" "$cache_file" || echo "WARNING: Could not copy $filename to Drive (check Drive free space)."
+        fi
+    fi
+}
+
+# --- Shared Text Encoder (Turing T4 favors GGUF Q5_K_M / Q4_K_M to stay safe inside 12 GB RAM) ---
+case "$TEXT_ENCODER" in
+    gguf_q5)
+        download_model \
+            "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q5_K_M.gguf" \
+            "models/text_encoders" "umt5-xxl-encoder-Q5_K_M.gguf"
+        ;;
+    gguf_q4)
+        download_model \
+            "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf" \
+            "models/text_encoders" "umt5-xxl-encoder-Q4_K_M.gguf"
+        ;;
+    fp8)
+        download_model \
+            "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors" \
+            "models/text_encoders" "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+        ;;
+    *)
+        echo "ERROR: Invalid TEXT_ENCODER='$TEXT_ENCODER' (use gguf_q5 | gguf_q4 | fp8)"
+        exit 1
+        ;;
+esac
+
+# --- Profile A: Wan 2.1 T2V 1.3B FP16 (default, fastest & safest on T4) ---
+if [ "$MODEL_PROFILE" = "wan21_1.3b" ] || [ "$MODEL_PROFILE" = "both" ]; then
+    download_model \
+        "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors" \
+        "models/diffusion_models" "wan2.1_t2v_1.3B_fp16.safetensors"
+    download_model \
+        "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors" \
+        "models/vae" "wan_2.1_vae.safetensors"
+fi
+
+# --- Profile B: Wan 2.2 TI2V-5B GGUF (hybrid T2V + I2V in one model) ---
+if [ "$MODEL_PROFILE" = "wan22_ti2v_5b_gguf" ] || [ "$MODEL_PROFILE" = "both" ]; then
+    case "$WAN22_QUANT" in
+        Q4_K_M|Q6_K)
+            WAN22_FILE="Wan2.2-TI2V-5B-${WAN22_QUANT}.gguf"
+            ;;
+        *)
+            echo "ERROR: Invalid WAN22_QUANT='$WAN22_QUANT' (use Q4_K_M | Q6_K)"
+            exit 1
+            ;;
+    esac
+    # Place GGUF UNET in models/unet/ for universal ComfyUI-GGUF compatibility.
+    download_model \
+        "https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/${WAN22_FILE}" \
+        "models/unet" "$WAN22_FILE"
+    # TI2V-5B requires the 48-channel wan2.2_vae (do NOT swap with wan_2.1_vae!).
+    download_model \
+        "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors" \
+        "models/vae" "wan2.2_vae.safetensors"
+fi
+
+if [ "$MODEL_PROFILE" != "wan21_1.3b" ] && [ "$MODEL_PROFILE" != "wan22_ti2v_5b_gguf" ] && [ "$MODEL_PROFILE" != "both" ]; then
+    echo "ERROR: Invalid MODEL_PROFILE='$MODEL_PROFILE' (use wan21_1.3b | wan22_ti2v_5b_gguf | both)"
+    exit 1
+fi
+
+echo "=== 5. کپی کردن ورک‌فلوهای آماده از ریپو ==="
 mkdir -p user/default/workflows
-if [ -d "/content/repo/workflows" ]; then
-    cp -r /content/repo/workflows/* user/default/workflows/ 2>/dev/null || true
+if [ -d "${REPO_DIR}/workflows" ]; then
+    cp -f "${REPO_DIR}/workflows/"*.json user/default/workflows/ 2>/dev/null || true
+    echo "ورک‌فلوها کپی شدند:"
+    ls -1 user/default/workflows/ || true
 fi
 
 echo "=== 6. دانلود Cloudflare Tunnel ==="
@@ -58,4 +197,6 @@ if [ ! -f "/content/cloudflared" ]; then
     chmod +x /content/cloudflared
 fi
 
+echo "=== فضای مصرفی دیسک ==="
+df -h /content | tail -n 1
 echo "=== نصب با موفقیت کامل شد! ==="

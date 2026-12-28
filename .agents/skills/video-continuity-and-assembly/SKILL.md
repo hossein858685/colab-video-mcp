@@ -26,7 +26,8 @@ The difference between a "random AI clip montage" and a **professional cohesive 
    ffmpeg -hide_banner -loglevel error -sseof -0.1 \
      -i clips/shot_02_v1.mp4 -frames:v 1 -q:v 2 frames/shot_03_first.png
    ```
-   Feed `frames/shot_03_first.png` as the first frame of `shot_03` so position, lighting, and costume match seamlessly.
+   Feed `frames/shot_03_first.png` as the first frame of `shot_03` so position, lighting, and costume match seamlessly. Inspect the extracted PNG first to make sure Wan did not emit a soft/blank trailing frame.
+   - **Avoid long chains:** Repeated I2V last-frame chaining accumulates slight VAE encode/decode noise and color drift after **4–6 hops**. For multi-scene reels, prefer fresh shots/angles from the locked Style Bible so every shot starts at peak clarity.
 4. **Scene Change Cuts:** When moving to a new location or camera angle, generate a fresh Stage A first frame (or fresh T2V clip) keeping the locked **Global Style Prefix**.
 
 ## 3. Transition Strategy (Do Not Overuse Effects)

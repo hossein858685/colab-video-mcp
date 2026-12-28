@@ -10,7 +10,7 @@ Most short-form viewers begin **sound-off**. Clean, high-contrast captions insid
 ## 1. Typography & Readability Rules (Reels / Shorts / TikTok)
 
 - **Line Length:** Short punchy chunks—**3–5 words per line**, maximum **2 lines** visible at once.
-- **Font Choice:** Clean bold sans-serif. For Persian/RTL use **Vazirmatn**, **IRANSans**, or **Noto Sans Arabic** (installed locally or passed via `fontsdir`).
+- **Font Choice:** Clean bold sans-serif. For Persian/RTL use **Vazirmatn**, **IRANSans**, or **Noto Sans Arabic**. `setup.sh` automatically installs **Vazirmatn v33.003** into `/usr/local/share/fonts/vazirmatn` (when `INSTALL_PERSIAN_FONT=1`).
 - **Contrast:** Pure white (`#FFFFFF`) or warm gold accent (`#F5C542`) for highlighted keywords, with a **dark outline (`3–4 px`)** and soft shadow (`1–2 px`) so text reads clearly over bright or busy AI frames.
 - **Safe Zone Placement (`1080×1920`):** Set bottom margin `MarginV` around `360–440` so captions sit cleanly **above** the Instagram/TikTok caption bar and handle. Leave `MarginR` / `MarginL` at `90–140` to stay clear of right-side action buttons.
 - **Timing:** Sync entry/exit tightly to spoken phrases; avoid flashing single words faster than `0.25s`.

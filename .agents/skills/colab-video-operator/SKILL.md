@@ -1,62 +1,62 @@
 ---
 name: colab-video-operator
-description: Operate this repository's Google Colab T4 + ComfyUI + Wan 2.1 (1.3B) video generator via Cloudflare Tunnel and comfyui-mcp-server. Use when setting up a session, checking available models/nodes, avoiding OOM crashes, queuing clip generation jobs, or managing outputs in Google Drive.
+description: Operate this repository's Google Colab T4 + ComfyUI + Wan 2.1/2.2 video generator via Cloudflare Tunnel and MCP. Use when setting up a session, picking Wan 2.1 vs Wan 2.2 GGUF profiles, tuning Turing T4 VRAM/RAM flags, queuing clips, or debugging failures.
 ---
 
-# Colab Video Operator (`ComfyUI + Wan 2.1 1.3B + MCP`)
+# Colab Video Operator (`ComfyUI + Wan 2.1 / 2.2 + MCP`)
 
-Runbook for operating the video generation stack in this repository reliably on a free Google Colab T4 (15 GB VRAM, ~12 GB system RAM).
+Runbook for operating this repository reliably on a free Google Colab **Tesla T4** (Turing `sm_75`, 15–16 GB VRAM, ~12–13 GB system RAM).
 
-## 1. Repository Stack
+## 1. Repository Stack & Model Profiles
 
-| Component | Exact Path / Identifier | Purpose |
+`setup.sh` supports configurable profiles via Colab form fields in `run.ipynb` (or environment variables):
+
+| Component | Default (`wan21_1.3b`) | Optional (`wan22_ti2v_5b_gguf` / `both`) |
 | :--- | :--- | :--- |
-| Colab Notebook | `run.ipynb` | Mounts Drive, clones repo, runs `setup.sh`, starts ComfyUI & Cloudflare Tunnel |
-| Installer Script | `setup.sh` | Installs `aria2`, ComfyUI, custom nodes, Wan 2.1 models, `cloudflared` |
-| Diffusion Model | `models/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors` | Lightweight Wan 2.1 **Text-to-Video** model (~2.8 GB FP16) |
-| Text Encoder | `models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors` | FP8 quantized UMT5-XXL (keeps 12 GB RAM safe) |
-| VAE | `models/vae/wan_2.1_vae.safetensors` | Wan 2.1 video VAE |
-| Custom Nodes | `ComfyUI-GGUF`, `ComfyUI-VideoHelperSuite` | GGUF model loading & MP4 video encoding |
-| Output Folder | `/content/ComfyUI/output` → `/content/drive/MyDrive/Colab_Video_Outputs` | Persistent Google Drive symlink |
-| Tunnel Binary | `/content/cloudflared` | Exposes `http://127.0.0.1:8188` as `*.trycloudflare.com` |
-| MCP Server | `comfyui-mcp-server` (via `uvx`) | Reads `COMFYUI_URL` env var |
+| Diffusion Model | `models/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors` (~2.8 GB, T2V only) | `models/unet/Wan2.2-TI2V-5B-Q4_K_M.gguf` (**3.43 GB**, or `Q6_K` 4.21 GB — hybrid **T2V + I2V**) |
+| Text Encoder | `models/text_encoders/umt5-xxl-encoder-Q5_K_M.gguf` (via `CLIPLoaderGGUF`, `type=wan`) | Same (`TEXT_ENCODER=gguf_q5` default, or `gguf_q4` 3.66 GB, or legacy `fp8` 6.74 GB) |
+| VAE | `models/vae/wan_2.1_vae.safetensors` (**16-ch**) | `models/vae/wan2.2_vae.safetensors` (**48-ch, TI2V-5B only**) |
+| Workflow JSON | `workflows/wan21_t2v_1.3b_gguf_api.json` | `workflows/wan22_ti2v_5b_gguf_{t2v,i2v}_api.json` |
+| Custom Nodes | `ComfyUI-GGUF`, `ComfyUI-VideoHelperSuite` | Same |
+| System Tools | `aria2`, `ffmpeg`, `unzip`, `fontconfig`, `Vazirmatn` v33.003 TTF | Same |
+| Output Folder | `/content/ComfyUI/output` → `/content/drive/MyDrive/Colab_Video_Outputs` | Same |
 
-> **Important T2V vs I2V Check:** The default `setup.sh` pre-installs **`wan2.1_t2v_1.3B_fp16.safetensors`** (Text-to-Video). If a task requires true **Image-to-Video (I2V)** from a generated first frame, first inspect available models/nodes via MCP. If no I2V model is installed, either:
-> 1. Download a compatible I2V model (e.g., a quantized GGUF Wan 2.1 I2V build that fits T4 VRAM/RAM) and an I2V workflow JSON into `workflows/`, **or**
-> 2. Adapt the prompt using **Stage C (T2V Adaptation)** from `first-frame-and-i2v-prompts`.
+> **Critical VAE Rule:** Never mix `wan_2.1_vae.safetensors` (16-ch) with `Wan2.2-TI2V-5B` (48-ch). Also check `TEXT_ENCODER`: if switching to `fp8`, swap node `2` from `CLIPLoaderGGUF` to `CLIPLoader`.
 
-## 2. Pre-Flight Checklist (Before Every Batch)
+## 2. Tesla T4 (`sm_75`, Turing) Hardware Rules
 
-1. Confirm `COMFYUI_URL` points to the active `https://*.trycloudflare.com` URL printed by Cell 3 of `run.ipynb`.
-2. Query ComfyUI via MCP to verify:
-   - Server responds healthy.
-   - Expected diffusion model, text encoder, and VAE are listed.
-   - `VHS_VideoCombine` (from `ComfyUI-VideoHelperSuite`) is available for MP4 output.
-3. Confirm target **aspect ratio**, **FPS (16 fps native for Wan 2.1)**, and **project folder naming** inside `Colab_Video_Outputs/<project_name>/`.
-4. Always run **one short test clip** (e.g., 33 frames / ~2s) first to confirm VRAM stability and visual style before queuing a full sequence.
+- **Native precision:** T4 accelerates **FP16** and **INT8** natively on Tensor Cores. It has **no native BF16 or FP8** hardware acceleration (those emulate or upcast).
+- **Text encoder RAM win:** Keep `TEXT_ENCODER=gguf_q5` (or `gguf_q4`) as default instead of `umt5_xxl_fp8` (6.74 GB) to avoid system RAM pressure on Colab's ~12 GB RAM.
+- **DynamicVRAM flag (important):** In newer ComfyUI builds, **`--lowvram` is inert when DynamicVRAM is active** (default). `run.ipynb` uses `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` and `--vram-headroom 1.0`. Only enable `FORCE_LEGACY_LOWVRAM=True` (`--disable-dynamic-vram --lowvram`) if you hit persistent allocation issues.
+- **SageAttention warning on T4:** Standard **SageAttention 2/3** targets Ampere+ (`sm_80+`) and can fail on T4 with `ptxas: Feature '.bf16' requires .target sm_80 or higher`. On T4, stick to PyTorch SDPA by default; only use SageAttention if specifically installing **SageAttention 1** (with Triton 3.1/3.2) or a custom `sm_75` wheel.
+- **Step caching:** Prefer ComfyUI's **built-in `EasyCache` node** (between `ModelSamplingSD3` and `KSampler`) over deprecated third-party TeaCache nodes—benchmark 1 clip first since speedups vary.
+- **Distillation LoRAs caveat:**
+  - For **Wan 2.1 1.3B**, **CausVid LoRA v2** (`Kijai/WanVideo_comfy`, attention-only without block 0) reduces steps from ~30–50 down to **8 steps**.
+  - For **Wan 2.2 + LightX2V 4-step LoRA**, note that if a run is **memory-bound at the VRAM ceiling**, adding LoRA residency can occasionally make renders *slower*, not faster. Always benchmark on T4.
 
-## 3. Colab T4 Safe Operating Limits
+## 3. MCP Connection & Security
 
-Stay inside these envelopes to avoid OOM crashes or Colab disconnects:
+Two primary MCP servers work with the `trycloudflare.com` URL printed by Cell 3 of `run.ipynb`:
 
-| Aspect Ratio | Recommended 480p Size | Native FPS | Max Safe Frames |
-| :--- | :--- | :--- | :--- |
+- **`artokun/comfyui-mcp` (Node/npm, feature-rich):** `npx -y comfyui-mcp@latest --comfyui-url <URL>` (add `--compact` if tool search is disabled to save context tokens).
+- **`Comfy-Org/comfy-mcp` (Official, wraps `comfy-cli>=1.14.0`):** Set **both** `COMFYUI_URL=<URL>` *and* `COMFY_LOCAL_URL=<URL>` (`COMFYUI_URL` alone leaves introspection tools like `/object_info` pointing at `127.0.0.1:8188`).
+
+> **Security:** Quick `trycloudflare.com` tunnels have **no authentication**. Keep the URL private, keep ComfyUI bound strictly to `127.0.0.1`, and **never** pass API keys or bot tokens in ComfyUI launch arguments (MCP servers return `/system_stats` launch args directly to the LLM).
+
+## 4. Safe Generation Envelopes (`16 fps`, `4n + 1`)
+
+| Aspect Ratio | Safe 480p Size | Native FPS | Max Safe Frames |
+| :--- | :--- | :---: | :---: |
 | Landscape (16:9) | `832 × 480` | `16` | `81` (~5.0s) |
 | Vertical (9:16 Reels/Shorts) | `480 × 832` | `16` | `81` (~5.0s) |
 | Square (1:1) | `624 × 624` | `16` | `81` (~5.0s) |
 
-- Width and height **must be multiples of 16**.
-- Frame count **must follow `4n + 1`**: `17` (1.0s), `33` (2.0s), `49` (3.0s), `65` (4.0s), `81` (5.0s).
-- Keep ComfyUI running with `--lowvram` (already set in `run.ipynb`).
-- **Queue clips one at a time** (or strictly sequential batch) and wait for completion + file save before submitting the next heavy clip.
-- Recommended starting sampler settings for Wan 2.1 1.3B:
-  - Steps: `25–30`
-  - CFG: `5.0–6.5` (lower to `4.5–5.0` if motion distorts or over-saturates)
-  - Shift / Flow: `5.0` (standard for 480p)
+- Always run **one short test clip** (`33` frames / ~2s, `20` steps) before queuing a batch.
+- Recommended sampler defaults: `ModelSamplingSD3(shift=8.0)`, `uni_pc` / `simple`, `20–30` steps (`25` for Wan 2.1, `20` for Wan 2.2 TI2V-5B), CFG `5.0–6.0`.
+- Queue clips **sequentially**—never submit parallel video jobs on a single T4.
+- Drive caching note: setting `CACHE_MODELS_DRIVE=1` saves model weights to `MyDrive/Colab_Model_Cache` and copies them once to local SSD `/content/ComfyUI/models` at session start (never stream weights directly off Drive during sampling).
 
-## 4. Clip Naming & Organization
-
-Save every generated clip with deterministic, sortable filenames:
+## 5. Clip Naming & Organization
 
 ```text
 Colab_Video_Outputs/<project_slug>/
@@ -73,21 +73,15 @@ Colab_Video_Outputs/<project_slug>/
     └── master_1080p.mp4
 ```
 
-## 5. Speed & Quality Optimization Notes (T4)
-
-- **Generate 480p, upscale in mastering:** Generating native `720p` on free Colab T4 is dramatically slower and OOM-prone. Always generate clean `480×832` / `832×480` clips and upscale + sharpen + add fine grain in `final-render-mastering`.
-- **Optional acceleration (advanced workflows):** If upgrading from native ComfyUI nodes to wrapper nodes (e.g., Kijai WanVideoWrapper), enabling **TeaCache** (~20% faster) and **SageAttention** (~40–50% faster) can roughly halve render times—always test 1 short clip first to confirm no flickering artifacts on your scene.
-- **Step sweet spot:** `20` steps is fast for draft/hook testing; `25–30` steps gives noticeably cleaner detail on final keepers.
-
 ## 6. Failure Recovery Playbook
 
-- **Tunnel URL expired / 502 / Connection refused:** Colab session slept or Cell 3 restarted. Grab the new `trycloudflare.com` URL and update `COMFYUI_URL`.
+- **ComfyUI hangs / fails at startup:** Inspect `/content/comfyui.log` and `/content/cloudflared.log` (logs write to disk so pipes never deadlock).
+- **Tunnel URL expired / 502:** Restart Cell 3 and update `COMFYUI_URL` / `COMFY_LOCAL_URL`.
 - **CUDA Out of Memory (OOM):**
-  1. Reduce frame count by one step (e.g., `81 → 65` or `65 → 49`).
-  2. Confirm resolution is 480p class (`832×480` or `480×832`).
-  3. Confirm no duplicate ComfyUI process is running and `--lowvram` is active.
-- **Slow or stuck generation (> 5–8 min for 1 clip):** Check queue status via MCP; confirm GPU accelerator is actually set to **T4** (not CPU) in Colab Runtime settings.
-- **Model not found:** Verify Cell 1 (`setup.sh`) finished cleanly and inspect `/content/ComfyUI/models/{diffusion_models,text_encoders,vae}`.
+  1. Reduce frame count one step (`81 → 65` or `65 → 49`).
+  2. Increase `--vram-headroom` (e.g., `1.5–2.0`) or toggle `FORCE_LEGACY_LOWVRAM=True`.
+  3. Switch `TEXT_ENCODER=gguf_q4` if system RAM spikes.
+- **Wrong model/node error:** Verify `workflows/README.md` VAE pairing (`wan_2.1_vae` vs `wan2.2_vae`) and confirm `MODEL_PROFILE` matches the workflow JSON.
 
 ## 7. Recommended End-to-End Skill Order
 
@@ -99,5 +93,5 @@ Colab_Video_Outputs/<project_slug>/
 6. `video-continuity-and-assembly` → QA every clip, re-roll weak shots, lock continuity.
 7. `sound-design-and-sfx` → Layer ambience beds, whooshes, risers, impacts, and J/L-cuts.
 8. `captions-and-rtl-subtitles` → Style and burn safe-zone captions (including Persian RTL shaping).
-9. `final-render-mastering` → Normalize, stitch, color-match, mix audio to `-14 LUFS`, export 1080p MP4.
+9. `final-render-mastering` → Normalize, stitch, color-match, **two-pass** `-14 LUFS` audio master, export 1080p MP4.
 10. `telegram-video-delivery` → Deliver verified output via Telegram Bot API (`50 MB` cloud / `2 GB` Local API).

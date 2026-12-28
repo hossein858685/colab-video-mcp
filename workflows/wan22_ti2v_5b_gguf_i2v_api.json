@@ -1,0 +1,130 @@
+{
+  "1": {
+    "class_type": "UnetLoaderGGUF",
+    "inputs": {
+      "unet_name": "Wan2.2-TI2V-5B-Q4_K_M.gguf"
+    },
+    "_meta": {
+      "title": "Load Wan 2.2 TI2V-5B GGUF (Q4_K_M)"
+    }
+  },
+  "2": {
+    "class_type": "CLIPLoaderGGUF",
+    "inputs": {
+      "clip_name": "umt5-xxl-encoder-Q5_K_M.gguf",
+      "type": "wan"
+    },
+    "_meta": {
+      "title": "Load UMT5-XXL GGUF (Q5_K_M)"
+    }
+  },
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "wan2.2_vae.safetensors"
+    },
+    "_meta": {
+      "title": "Load Wan 2.2 VAE (48-ch, TI2V-5B ONLY)"
+    }
+  },
+  "4": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": {
+      "model": ["1", 0],
+      "shift": 8.0
+    },
+    "_meta": {
+      "title": "ModelSamplingSD3 (shift=8.0 standard)"
+    }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "slow steady push-in on the subject. gentle wind moves fabric and fine dust floats across the warm shaft of light. natural subtle motion, stable horizon",
+      "clip": ["2", 0]
+    },
+    "_meta": {
+      "title": "Motion Prompt (I2V)"
+    }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "blurry, low quality, distorted anatomy, deformed hands, extra fingers, warped face, morphing geometry, flicker, jittery camera, abrupt zoom, text, watermark, subtitles, logo, oversaturated",
+      "clip": ["2", 0]
+    },
+    "_meta": {
+      "title": "Negative Prompt"
+    }
+  },
+  "7": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "shot_01_first.png"
+    },
+    "_meta": {
+      "title": "First Frame Image (put in ComfyUI/input/)"
+    }
+  },
+  "8": {
+    "class_type": "Wan22ImageToVideoLatent",
+    "inputs": {
+      "vae": ["3", 0],
+      "start_image": ["7", 0],
+      "width": 480,
+      "height": 832,
+      "length": 49,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "TI2V-5B Latent (I2V mode with start_image)"
+    }
+  },
+  "9": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["4", 0],
+      "positive": ["5", 0],
+      "negative": ["6", 0],
+      "latent_image": ["8", 0],
+      "seed": 42,
+      "steps": 20,
+      "cfg": 5.0,
+      "sampler_name": "uni_pc",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "KSampler (20 steps, CFG 5.0)"
+    }
+  },
+  "10": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": ["9", 0],
+      "vae": ["3", 0]
+    },
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "11": {
+    "class_type": "VHS_VideoCombine",
+    "inputs": {
+      "images": ["10", 0],
+      "frame_rate": 16,
+      "loop_count": 0,
+      "filename_prefix": "wan22_i2v/shot",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": true,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true
+    },
+    "_meta": {
+      "title": "Save MP4 (16 fps H.264)"
+    }
+  }
+}
