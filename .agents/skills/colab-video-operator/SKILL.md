@@ -73,7 +73,13 @@ Colab_Video_Outputs/<project_slug>/
     └── master_1080p.mp4
 ```
 
-## 5. Failure Recovery Playbook
+## 5. Speed & Quality Optimization Notes (T4)
+
+- **Generate 480p, upscale in mastering:** Generating native `720p` on free Colab T4 is dramatically slower and OOM-prone. Always generate clean `480×832` / `832×480` clips and upscale + sharpen + add fine grain in `final-render-mastering`.
+- **Optional acceleration (advanced workflows):** If upgrading from native ComfyUI nodes to wrapper nodes (e.g., Kijai WanVideoWrapper), enabling **TeaCache** (~20% faster) and **SageAttention** (~40–50% faster) can roughly halve render times—always test 1 short clip first to confirm no flickering artifacts on your scene.
+- **Step sweet spot:** `20` steps is fast for draft/hook testing; `25–30` steps gives noticeably cleaner detail on final keepers.
+
+## 6. Failure Recovery Playbook
 
 - **Tunnel URL expired / 502 / Connection refused:** Colab session slept or Cell 3 restarted. Grab the new `trycloudflare.com` URL and update `COMFYUI_URL`.
 - **CUDA Out of Memory (OOM):**
@@ -83,11 +89,15 @@ Colab_Video_Outputs/<project_slug>/
 - **Slow or stuck generation (> 5–8 min for 1 clip):** Check queue status via MCP; confirm GPU accelerator is actually set to **T4** (not CPU) in Colab Runtime settings.
 - **Model not found:** Verify Cell 1 (`setup.sh`) finished cleanly and inspect `/content/ComfyUI/models/{diffusion_models,text_encoders,vae}`.
 
-## 6. Recommended End-to-End Skill Order
+## 7. Recommended End-to-End Skill Order
 
-1. `reference-style-analyzer` → Build `style_bible.md` from reference video/images.
-2. `audio-to-shotlist` → Analyze audio and lock exact per-shot durations & frame counts.
-3. `first-frame-and-i2v-prompts` → Write Stage A (first frame) + Stage B (I2V motion) or Stage C (T2V).
-4. `colab-video-operator` (this skill) → Run test clip, then generate clips sequentially.
-5. `video-continuity-and-assembly` → QA every clip, re-roll weak shots, lock continuity.
-6. `final-render-mastering` → Normalize, stitch, color-match, mix audio to `-14 LUFS`, export.
+1. `short-form-hook-director` → Lock 3-second hook, editorial beats, VO word budget, and 9:16 safe zones.
+2. `reference-style-analyzer` → Build `style_bible.md` from reference video/images.
+3. `audio-to-shotlist` → Analyze audio and lock exact per-shot durations & frame counts.
+4. `first-frame-and-i2v-prompts` → Write Stage A (first frame) + Stage B (I2V motion) or Stage C (T2V).
+5. `colab-video-operator` (this skill) → Run test clip, then generate clips sequentially.
+6. `video-continuity-and-assembly` → QA every clip, re-roll weak shots, lock continuity.
+7. `sound-design-and-sfx` → Layer ambience beds, whooshes, risers, impacts, and J/L-cuts.
+8. `captions-and-rtl-subtitles` → Style and burn safe-zone captions (including Persian RTL shaping).
+9. `final-render-mastering` → Normalize, stitch, color-match, mix audio to `-14 LUFS`, export 1080p MP4.
+10. `telegram-video-delivery` → Deliver verified output via Telegram Bot API (`50 MB` cloud / `2 GB` Local API).

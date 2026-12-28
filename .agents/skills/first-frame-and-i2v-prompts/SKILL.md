@@ -57,7 +57,7 @@ The first frame **already defines** the subject, colors, outfit, and scenery. Do
 
 ## Stage C — T2V Adaptation (For Default `wan2.1_t2v_1.3B_fp16`)
 
-This repository's default `setup.sh` installs **`wan2.1_t2v_1.3B_fp16.safetensors`** (Text-to-Video). When no I2V model is active, merge Stage A + Stage B into a single tight prompt (`75–120` words):
+This repository's default `setup.sh` installs **`wan2.1_t2v_1.3B_fp16.safetensors`** (Text-to-Video). When no I2V model is active, merge Stage A + Stage B into a single tight prompt (`80–120` words optimal for Wan 2.1—too short lets the model hallucinate random details):
 
 ```text
 [Global Style Prefix], [Shot Size + Angle], [Subject + Anchor Details]
@@ -65,7 +65,18 @@ This repository's default `setup.sh` installs **`wan2.1_t2v_1.3B_fp16.safetensor
 [Secondary Motion]. [1 Single Slow Camera Move].
 ```
 
-Keep it concrete, concrete nouns first, and **never stack competing camera moves** (e.g., never combine `pan left` + `orbit` + `dolly zoom` in one 1.3B clip).
+### Proven Wan 2.1 Camera Control Phrasing
+Wan 2.1 responds much more reliably to plain physical camera descriptions than buzzwords:
+- **Tracking / Follow:** `"camera follows smoothly behind..."`, `"moves alongside the subject at walking pace"`
+- **Push-in / Pull-back:** `"slow, steady dolly-in toward..."`, `"gentle backward pull revealing..."`
+- **Pan / Tilt:** `"slow horizontal pan from left to right across..."`, `"locked tripod tilting gently upward to..."`
+- **Static Stability:** `"locked tripod shot, stable horizon"` (best for delicate faces, hands, and text-free close-ups)
+
+### LoRA Usage Rules (When Added)
+- Always lock the base prompt **without LoRAs** first so you can isolate what changes.
+- Test on a single short clip at moderate strength **`0.6–0.8`**; avoid stacking more than `1 style + 1 character` LoRA on 1.3B models.
+
+Keep it concrete, nouns first, and **never stack competing camera moves** (e.g., never combine `pan left` + `orbit` + `dolly zoom` in one 1.3B clip).
 
 ---
 

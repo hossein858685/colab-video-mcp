@@ -6,13 +6,16 @@ This repository provides a one-click Google Colab T4 + ComfyUI + Wan 2.1 (1.3B) 
 
 When producing a multi-shot video from start to finish, follow these skills in order:
 
-1. **Style Extraction:** `reference-style-analyzer` — Analyze reference videos/images into a locked `style_bible.md`.
-2. **Audio & Shot Duration:** `audio-to-shotlist` — Analyze audio pauses/beats and compute exact `4n + 1` Wan 2.1 frame counts at 16 fps (includes `scripts/analyze_audio.py`).
-3. **Prompting:** `first-frame-and-i2v-prompts` — Write Stage A first-frame prompts, Stage B I2V motion prompts, or Stage C T2V fallback prompts.
-4. **Generation:** `colab-video-operator` — Verify MCP connection, models/nodes, and Colab T4 limits, then generate clips sequentially into `Colab_Video_Outputs/<project>/`.
-5. **Continuity & QA:** `video-continuity-and-assembly` — Enforce visual/color/direction locks, chain last frames where needed, and re-roll only weak shots.
-6. **Final Master:** `final-render-mastering` — Normalize, stitch, unify color/grain, duck BGM under VO, master audio to `-14 LUFS`, and export 1080p H.264 MP4.
-7. **Bot Delivery:** `telegram-video-delivery` — Send the verified final MP4 to the user via Telegram Bot API (`50 MB` on `api.telegram.org`, or up to `2000 MB / ~2 GB` with `TELEGRAM_API_BASE` pointing to a Local Bot API Server).
+1. **Hook & Direction:** `short-form-hook-director` — Lock the 3-second hook, editorial beat structure, VO word budget (`2–3 words/sec`), and 9:16 safe zones before generating.
+2. **Style Extraction:** `reference-style-analyzer` — Analyze reference videos/images into a locked `style_bible.md`.
+3. **Audio & Shot Duration:** `audio-to-shotlist` — Analyze audio pauses/beats and compute exact `4n + 1` Wan 2.1 frame counts at 16 fps (includes `scripts/analyze_audio.py`).
+4. **Prompting:** `first-frame-and-i2v-prompts` — Write Stage A first-frame prompts, Stage B I2V motion prompts, or Stage C T2V fallback prompts.
+5. **Generation:** `colab-video-operator` — Verify MCP connection, models/nodes, and Colab T4 limits, then generate clips sequentially into `Colab_Video_Outputs/<project>/`.
+6. **Continuity & QA:** `video-continuity-and-assembly` — Enforce visual/color/direction locks, chain last frames where needed, and re-roll only weak shots.
+7. **Sound Design:** `sound-design-and-sfx` — Layer ambience beds, risers, whooshes, impacts, and J/L-cuts via `ffmpeg` before final loudness mastering.
+8. **Captions & RTL:** `captions-and-rtl-subtitles` — Style and burn high-retention ASS captions (with Persian RTL shaping) inside 9:16 safe zones.
+9. **Final Master:** `final-render-mastering` — Normalize, stitch, unify color/grain, duck BGM under VO, master audio to `-14 LUFS`, and export 1080p H.264 MP4.
+10. **Bot Delivery:** `telegram-video-delivery` — Send the verified final MP4 to the user via Telegram Bot API (`50 MB` on `api.telegram.org`, or up to `2000 MB / ~2 GB` with `TELEGRAM_API_BASE` pointing to a Local Bot API Server).
 
 ## Key Hardware Constraints
 
